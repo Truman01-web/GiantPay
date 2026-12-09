@@ -106,7 +106,7 @@ suite('Payment Links backend', () => {
       { redirectUrl: 'https://example.test/return#fragment' },
     ]) {
       const { response } = await create(invalid);
-      expect(response.statusCode, response.body).toBe(400);
+      expect(response.statusCode, response.body).toBe(422);
     }
     const { response: unsafeAmount } = await create({ amountMinor: Number.MAX_SAFE_INTEGER + 1 });
     expect(unsafeAmount.statusCode, unsafeAmount.body).toBe(422);
@@ -177,8 +177,9 @@ suite('Payment Links backend', () => {
     expect((await app.inject({ url: `/v1/payment-links/${created.json().id}`, headers: headers() })).json().status).toBe('ACTIVE');
     const second = await submit(token);
     expect(second.statusCode).toBe(202);
-    verifyTransaction.mockResolvedValueOnce(verified(second.json().reference, { id: 456 }));
-    expect((await webhook(second.json().reference, 456)).statusCode).toBe(202);
+    const providerId = transactionId(second.json().reference);
+    verifyTransaction.mockResolvedValueOnce(verified(second.json().reference, { id: providerId }));
+    expect((await webhook(second.json().reference, providerId)).statusCode).toBe(202);
     expect((await submit(token)).statusCode).toBe(409);
     expect((await app.inject({ url: `/v1/payment-links/${created.json().id}`, headers: headers() })).json().status).toBe('PAID');
   });
@@ -192,8 +193,9 @@ suite('Payment Links backend', () => {
     expect((await app.inject({ url: `/v1/payment-links/${created.json().id}`, headers: headers() })).json().status).toBe('ACTIVE');
     const second = await submit(token);
     expect(second.statusCode).toBe(202);
-    verifyTransaction.mockResolvedValueOnce(verified(second.json().reference, { id: 456 }));
-    expect((await webhook(second.json().reference, 456)).statusCode).toBe(202);
+    const providerId = transactionId(second.json().reference);
+    verifyTransaction.mockResolvedValueOnce(verified(second.json().reference, { id: providerId }));
+    expect((await webhook(second.json().reference, providerId)).statusCode).toBe(202);
     expect((await app.inject({ url: `/v1/payment-links/${created.json().id}`, headers: headers() })).json().status).toBe('PAID');
     expect((await submit(token)).statusCode).toBe(409);
   });
