@@ -14,6 +14,7 @@ try {
     try { if(existsSync(report))summary=JSON.parse(readFileSync(report,'utf8')); }
     catch(error){console.error(`Unable to parse Vitest JSON report: ${error instanceof Error?error.message:'unknown error'}`);}
     console.error(formatVitestFailureReport(summary,stdout,stderr));
+    console.error(`Vitest process: status=${result.status??'null'} signal=${result.signal??'none'} error=${result.error?.message??'none'}`);
     if(result.error)console.error(result.error.message);
     process.exitCode=result.status??1;
   } else {

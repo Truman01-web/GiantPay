@@ -11,12 +11,20 @@ function messageAndStack(assertion){
 
 export function formatVitestFailureReport(summary,stdout='',stderr=''){
   const lines=['Vitest failed.'];let count=0;
+  if(summary)lines.push(`Summary: ${summary.numPassedTests??'unknown'} passed, ${summary.numFailedTests??'unknown'} failed, ${summary.numPendingTests??'unknown'} pending across ${summary.numTotalTestSuites??'unknown'} suites.`);
   for(const file of summary?.testResults??[]){
+    let fileFailures=0;
     for(const assertion of file?.assertionResults??[]){
       if(assertion?.status!=='failed')continue;count++;
+      fileFailures++;
       const failure=messageAndStack(assertion),fullName=assertion.fullName??[...(assertion.ancestorTitles??[]),assertion.title].filter(Boolean).join(' > ');
       lines.push('',`Failed test ${count}:`,`File: ${file.name??file.filepath??'Unknown test file'}`,`Test: ${fullName||'Unknown test'}`,`Failure: ${failure.message}`);
       if(failure.stack)lines.push(`Stack:\n${failure.stack}`);
+    }
+    if(file?.status==='failed'&&!fileFailures){
+      const detail=file.message??file.failureMessage??file.testExecError?.stack??file.testExecError?.message??file.testExecError??'No suite-level failure detail was recorded.';
+      lines.push('',`Failed test suite: ${file.name??file.filepath??'Unknown test file'}`,`Failure: ${text(detail)}`);
+      count++;
     }
   }
   if(count===0)lines.push('No failed assertion details were present in the JSON report.');
