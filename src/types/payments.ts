@@ -90,6 +90,17 @@ export interface PaymentLink {
   url: string;
 }
 
+export interface PaymentLinkPayment {
+  id: string;
+  reference: string;
+  status: PaymentStatus;
+  channel: PaymentChannel;
+  amount: Money;
+  createdAt: string;
+  updatedAt: string;
+  attempts: Array<{ id: string; status: string; createdAt: string; updatedAt: string }>;
+}
+
 export type RefundStatus =
   | 'REQUESTED'
   | 'PENDING_APPROVAL'
