@@ -3,11 +3,15 @@ import { adminApi } from '@/services/api/admin';
 
 // --- Compliance Applications --------------------------------------------------
 
-export function useComplianceApplications(params?: { page?: number; pageSize?: number }) {
+export function useComplianceApplications(
+  params?: { page?: number; pageSize?: number },
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: ['admin', 'compliance', 'applications', params],
     queryFn: ({ signal }) => adminApi.listComplianceApplications(params, { signal }),
     placeholderData: (previous) => previous,
+    enabled: options?.enabled ?? true,
   });
 }
 
@@ -103,11 +107,15 @@ export function useSuspendApplication(id: string | undefined) {
 
 // --- Refund Approvals ---------------------------------------------------------
 
-export function usePendingRefunds(params?: { page?: number; pageSize?: number }) {
+export function usePendingRefunds(
+  params?: { page?: number; pageSize?: number },
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: ['admin', 'refunds', 'pending', params],
     queryFn: ({ signal }) => adminApi.listPendingRefundApprovals(params, { signal }),
     placeholderData: (previous) => previous,
+    enabled: options?.enabled ?? true,
   });
 }
 
@@ -134,10 +142,11 @@ export function useAuditEvents(params?: { page?: number; pageSize?: number; acti
 
 // --- System Health ------------------------------------------------------------
 
-export function useSystemHealth() {
+export function useSystemHealth(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ['admin', 'health'],
     queryFn: ({ signal }) => adminApi.getSystemHealth({ signal }),
     refetchInterval: 30_000,
+    enabled: options?.enabled ?? true,
   });
 }
