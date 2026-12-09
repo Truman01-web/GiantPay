@@ -22,8 +22,9 @@ export function formatVitestFailureReport(summary,stdout='',stderr=''){
       if(failure.stack)lines.push(`Stack:\n${failure.stack}`);
     }
     if(file?.status==='failed'&&!fileFailures){
-      const detail=file.message??file.failureMessage??file.testExecError?.stack??file.testExecError?.message??file.testExecError??'No suite-level failure detail was recorded.';
-      lines.push('',`Failed test suite: ${file.name??file.filepath??'Unknown test file'}`,`Failure: ${text(detail)}`);
+      const candidates=[file.message,file.failureMessage,file.testExecError?.stack,file.testExecError?.message,file.testExecError,...(file.failureMessages??[])];
+      const detail=candidates.find(value=>typeof value==='string'&&value.trim())??candidates.find(Boolean)??JSON.stringify(file);
+      lines.push('',`Failed test suite: ${file.name??file.filepath??'Unknown test file'}`,`Failure: ${text(detail).slice(0,12000)}`);
       count++;
     }
   }

@@ -22,7 +22,7 @@ describe('Vitest CI failure reporting',()=>{
 
   it('prints suite-level errors when a hook or file fails without an assertion result',()=>{
     const report=formatVitestFailureReport({numPassedTests:4,numFailedTests:0,numPendingTests:0,numTotalTestSuites:2,testResults:[
-      {name:'/workspace/test/setup.test.ts',status:'failed',assertionResults:[],message:'beforeAll hook failed: database unavailable'},
+      {name:'/workspace/test/setup.test.ts',status:'failed',assertionResults:[],message:'',failureMessages:['beforeAll hook failed: database unavailable']},
     ]});
     expect(report).toContain('Summary: 4 passed, 0 failed, 0 pending across 2 suites.');
     expect(report).toContain('Failed test suite: /workspace/test/setup.test.ts');
