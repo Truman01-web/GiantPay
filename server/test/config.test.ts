@@ -19,7 +19,16 @@ describe('configuration safety', () => {
 
   it('keeps OneKhusa payouts disabled by default and refuses production enablement', () => {
     expect(loadConfig({ ...base, NODE_ENV: 'development' }).ONEKHUSA_PAYOUTS_ENABLED).toBe(false);
+    expect(loadConfig({ ...base, NODE_ENV: 'development' }).ONEKHUSA_PAYOUT_RECOVERY_ENABLED).toBe(false);
     expect(() => loadConfig({ ...productionBase, NODE_ENV: 'production', WEBHOOK_SECRET_KEY: 'k'.repeat(32), REDIS_URL: 'rediss://cache.invalid', TRUSTED_PROXIES: '10.0.0.1', FRONTEND_ORIGIN: 'https://app.invalid', COOKIE_SECURE: 'true', ONEKHUSA_PAYOUTS_ENABLED: 'true' })).toThrow(/production/i);
+    expect(()=>loadConfig({...base,ONEKHUSA_PAYOUT_RECOVERY_ENABLED:'true'})).toThrow(/requires sandbox payout configuration/i);
+  });
+
+  it('requires an explicit merchant payout tariff before sandbox payout execution can be enabled',()=>{
+    const payout={...base,ONEKHUSA_PAYOUTS_ENABLED:'true',ONEKHUSA_API_KEY:'sandbox-key',ONEKHUSA_API_SECRET:'sandbox-secret',ONEKHUSA_ORGANISATION_ID:'sandbox-org',ONEKHUSA_MERCHANT_ACCOUNT_NUMBER:'12345678',ONEKHUSA_PAYOUT_AUTH_LEVEL:'4',ONEKHUSA_PAYOUT_FEE_DEDUCTION_RULE:'CM',ONEKHUSA_PAYOUT_CONNECTORS_JSON:'[{"id":123,"label":"Sandbox wallet","type":"MOBILE_MONEY"}]',ONEKHUSA_PAYOUT_MAX_AMOUNT_MINOR:'1000000',ONEKHUSA_PAYOUT_DAILY_LIMIT_MINOR:'5000000',PAYOUT_BENEFICIARY_ENCRYPTION_KEY:'e'.repeat(32),ONEKHUSA_PAYOUT_WEBHOOK_SECRET_SUCCESS:'s'.repeat(32),ONEKHUSA_PAYOUT_WEBHOOK_SECRET_FAILED:'f'.repeat(32),ONEKHUSA_PAYOUT_WEBHOOK_SECRET_REVERSED:'r'.repeat(32)};
+    expect(()=>loadConfig({...payout,ONEKHUSA_PAYOUT_FEE_DEDUCTION_RULE:undefined})).toThrow(/FEE_DEDUCTION_RULE/i);
+    expect(()=>loadConfig(payout)).toThrow(/merchant payout fee/i);
+    expect(loadConfig({...payout,PAYOUT_MERCHANT_FEE_BPS:'0',PAYOUT_MERCHANT_FEE_FIXED_MINOR:'0'})).toMatchObject({ONEKHUSA_PAYOUTS_ENABLED:true,PAYOUT_MERCHANT_FEE_BPS:0,PAYOUT_MERCHANT_FEE_FIXED_MINOR:0,REAL_PAYOUTS_ENABLED:false});
   });
 
   it('fails closed to secure binary evidence and allows explicit sandbox metadata mode only in sandbox', () => {

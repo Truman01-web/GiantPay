@@ -9,6 +9,8 @@ import { OutboxWorker } from './outbox/outboxWorker.js';
 import { createPaymentProvider } from './providers/index.js';
 import { PaymentRecoveryWorker, type RecoveryVerifier } from './payments/recoveryWorker.js';
 import { operationalMetrics } from './operations/metrics.js';
+import { OneKhusaPayoutProvider } from './payouts/oneKhusaPayoutProvider.js';
+import { OneKhusaPayoutRecoveryWorker } from './payouts/recoveryWorker.js';
 import { SmtpPasswordResetEmailPublisher } from './passwordResetEmail.js';
 import { createSmtpSender } from './smtpRegistrationOtp.js';
 
@@ -30,6 +32,10 @@ const recoveryProvider = role === 'reconciliation' && config.PAYMENT_RECOVERY_EN
 const recovery = recoveryProvider && 'recoverPayment' in recoveryProvider && typeof recoveryProvider.recoverPayment === 'function'
   ? new PaymentRecoveryWorker(db, recoveryProvider as typeof recoveryProvider & RecoveryVerifier, 45_000, recoveryProvider.name)
   : null;
+const payoutRecoveryProvider = role === 'reconciliation' && config.ONEKHUSA_PAYOUT_RECOVERY_ENABLED
+  ? new OneKhusaPayoutProvider({apiKey:config.ONEKHUSA_API_KEY!,apiSecret:config.ONEKHUSA_API_SECRET!,organisationId:config.ONEKHUSA_ORGANISATION_ID!,merchantAccountNumber:config.ONEKHUSA_MERCHANT_ACCOUNT_NUMBER!,baseUrl:config.ONEKHUSA_PAYOUT_BASE_URL})
+  : null;
+const payoutRecovery = payoutRecoveryProvider ? new OneKhusaPayoutRecoveryWorker(db,config,payoutRecoveryProvider,config.WORKER_BATCH_SIZE,config.WORKER_LEASE_SECONDS) : null;
 
 const notificationTick = async () => {
   if (stopped) return;
@@ -40,9 +46,14 @@ const notificationTick = async () => {
 const reconciliationTick = async () => {
   if (stopped) return;
   try {
-    if (recovery && await workerAllowed(db, 'PAYMENT_CREATION_PAUSED')) await recovery.tick();
+    if (recovery && await workerAllowed(db, 'PAYMENT_CREATION_PAUSED')) {
+      try { await recovery.tick(); } catch { operationalMetrics.increment('worker_jobs_total', { worker: 'payment_recovery', outcome: 'ERROR' }); }
+    }
+    if (payoutRecovery) {
+      try { await payoutRecovery.tick(); } catch { operationalMetrics.increment('worker_jobs_total', { worker: 'onekhusa_payout_recovery', outcome: 'ERROR' }); }
+    }
     if (!stopped) await db.query(`SELECT count(*) FROM reconciliation_runs WHERE status='RUNNING' AND started_at < now()-interval '15 minutes'`);
-  } catch { operationalMetrics.increment('worker_jobs_total', { worker: 'payment_recovery', outcome: 'ERROR' }); }
+  } catch { operationalMetrics.increment('worker_jobs_total', { worker: 'reconciliation', outcome: 'ERROR' }); }
   finally { if (!stopped) timer = setTimeout(() => void reconciliationTick(), config.OUTBOX_POLL_MS); }
 };
 if (role === 'outbox') outbox.start();
@@ -50,7 +61,7 @@ if (role === 'webhook') webhook.start();
 if (role === 'notification') void notificationTick();
 if (role === 'reconciliation') void reconciliationTick();
 
-const lifecycle = new GracefulLifecycle([{ name: role, stopClaims: () => { stopped = true; if (timer) clearTimeout(timer); outbox.stop(); webhook.stop(); recovery?.stop(); }, drain: () => recovery?.drain() ?? Promise.resolve(), close: async () => {} }, { name: 'postgres', close: () => db.end() }], config.GRACEFUL_SHUTDOWN_TIMEOUT_MS);
+const lifecycle = new GracefulLifecycle([{ name: role, stopClaims: () => { stopped = true; if (timer) clearTimeout(timer); outbox.stop(); webhook.stop(); recovery?.stop(); payoutRecovery?.stop(); }, drain: async () => { await Promise.all([recovery?.drain(),payoutRecovery?.drain()]); }, close: async () => {} }, { name: 'postgres', close: () => db.end() }], config.GRACEFUL_SHUTDOWN_TIMEOUT_MS);
 const coordinator = new ShutdownCoordinator(lifecycle, config.GRACEFUL_SHUTDOWN_TIMEOUT_MS + 100);
 const shutdown = (signal: 'SIGINT' | 'SIGTERM') => { void coordinator.shutdown(signal).then(result => { process.exitCode = result.timedOut ? 1 : 0; }); };
 process.on('SIGINT', () => shutdown('SIGINT'));
