@@ -7,12 +7,14 @@ import { applyMigrations } from '../src/migrationRunner.js';
 import { tokenHash } from '../src/security.js';
 import { processPaymentWebhook } from '../src/payments/webhookProcessor.js';
 import { FlutterwavePaymentProvider, type FlutterwaveHttpClient, type FlutterwaveVerifyResponse } from '../src/providers/flutterwaveProvider.js';
+import { MemoryRateLimitStore } from '../src/rateLimit.js';
 import { requireSafeTestDatabase } from './integrationGuard.js';
 
 const url = process.env.TEST_DATABASE_URL ? requireSafeTestDatabase(process.env.TEST_DATABASE_URL).toString() : undefined;
 const suite = url ? describe : describe.skip;
 const schema = `payment_links_${randomUUID().replaceAll('-', '')}`;
 let admin: pg.Pool, db: pg.Pool, app: Awaited<ReturnType<typeof buildApp>>;
+const rateLimits = new MemoryRateLimitStore();
 const initiatePayment = vi.fn<FlutterwaveHttpClient['initiateCheckout']>();
 const verifyTransaction = vi.fn<FlutterwaveHttpClient['verifyTransaction']>();
 const headers = (token = 'link-owner-token') => ({ cookie: `giantpay_session=${token}; giantpay_csrf=synthetic`, origin: 'http://127.0.0.1:5173', 'x-csrf-token': 'synthetic' });
@@ -48,7 +50,7 @@ suite('Payment Links backend', () => {
     }
     const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url!, PASSWORD_PEPPER: 'p'.repeat(32), COOKIE_SECRET: 'c'.repeat(32), FRONTEND_ORIGIN: 'http://127.0.0.1:5173', SANDBOX_WEBHOOK_SECRET: 's'.repeat(32) });
     const provider = new FlutterwavePaymentProvider('FLWSECK_TEST-synthetic-only', 'synthetic', 'synthetic-hash', 'http://127.0.0.1:4000', { initiateCheckout: initiatePayment, verifyTransaction });
-    app = await buildApp(config, db, provider);
+    app = await buildApp(config, db, provider, undefined, rateLimits);
   });
 
   afterAll(async () => {
@@ -58,7 +60,8 @@ suite('Payment Links backend', () => {
     await admin?.end();
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await rateLimits.close();
     initiatePayment.mockReset().mockResolvedValue({ status: 'success', message: '', data: { link: 'https://checkout.flutterwave.com/synthetic' } });
     verifyTransaction.mockReset();
   });
