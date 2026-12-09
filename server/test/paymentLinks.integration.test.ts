@@ -7,19 +7,32 @@ import { applyMigrations } from '../src/migrationRunner.js';
 import { tokenHash } from '../src/security.js';
 import { processPaymentWebhook } from '../src/payments/webhookProcessor.js';
 import { FlutterwavePaymentProvider, type FlutterwaveHttpClient, type FlutterwaveVerifyResponse } from '../src/providers/flutterwaveProvider.js';
+import { MemoryRateLimitStore } from '../src/rateLimit.js';
 import { requireSafeTestDatabase } from './integrationGuard.js';
 
 const url = process.env.TEST_DATABASE_URL ? requireSafeTestDatabase(process.env.TEST_DATABASE_URL).toString() : undefined;
 const suite = url ? describe : describe.skip;
 const schema = `payment_links_${randomUUID().replaceAll('-', '')}`;
 let admin: pg.Pool, db: pg.Pool, app: Awaited<ReturnType<typeof buildApp>>;
+const rateLimits = new MemoryRateLimitStore();
 const initiatePayment = vi.fn<FlutterwaveHttpClient['initiateCheckout']>();
 const verifyTransaction = vi.fn<FlutterwaveHttpClient['verifyTransaction']>();
 const headers = (token = 'link-owner-token') => ({ cookie: `giantpay_session=${token}; giantpay_csrf=synthetic`, origin: 'http://127.0.0.1:5173', 'x-csrf-token': 'synthetic' });
 const customer = { name: 'Synthetic Customer', phone: '+265991234567', email: 'customer@example.test' };
+const transactionIds = new Map<string, number>();
+let nextTransactionId = 1000;
+
+function transactionId(reference: string): number {
+  let id = transactionIds.get(reference);
+  if (!id) {
+    id = nextTransactionId++;
+    transactionIds.set(reference, id);
+  }
+  return id;
+}
 
 function verified(reference: string, patch: Record<string, unknown> = {}): FlutterwaveVerifyResponse {
-  return { status: 'success', message: '', data: { id: 123, tx_ref: reference, flw_ref: 'synthetic', status: 'successful', currency: 'MWK', amount: 100, ...patch } } as FlutterwaveVerifyResponse;
+  return { status: 'success', message: '', data: { id: transactionId(reference), tx_ref: reference, flw_ref: 'synthetic', status: 'successful', currency: 'MWK', amount: 100, ...patch } } as FlutterwaveVerifyResponse;
 }
 
 suite('Payment Links backend', () => {
@@ -37,7 +50,7 @@ suite('Payment Links backend', () => {
     }
     const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url!, PASSWORD_PEPPER: 'p'.repeat(32), COOKIE_SECRET: 'c'.repeat(32), FRONTEND_ORIGIN: 'http://127.0.0.1:5173', SANDBOX_WEBHOOK_SECRET: 's'.repeat(32) });
     const provider = new FlutterwavePaymentProvider('FLWSECK_TEST-synthetic-only', 'synthetic', 'synthetic-hash', 'http://127.0.0.1:4000', { initiateCheckout: initiatePayment, verifyTransaction });
-    app = await buildApp(config, db, provider);
+    app = await buildApp(config, db, provider, undefined, rateLimits);
   });
 
   afterAll(async () => {
@@ -47,7 +60,8 @@ suite('Payment Links backend', () => {
     await admin?.end();
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await rateLimits.close();
     initiatePayment.mockReset().mockResolvedValue({ status: 'success', message: '', data: { link: 'https://checkout.flutterwave.com/synthetic' } });
     verifyTransaction.mockReset();
   });
@@ -62,7 +76,7 @@ suite('Payment Links backend', () => {
     return app.inject({ method: 'POST', url: `/v1/checkout/${token}/submit`, headers: { 'idempotency-key': key }, payload: { channel: 'CARD', customer } });
   }
 
-  async function webhook(reference: string, id = 123) {
+  async function webhook(reference: string, id = transactionId(reference)) {
     return app.inject({ method: 'POST', url: '/v1/webhooks/providers/flutterwave', headers: { 'verif-hash': 'synthetic-hash' }, payload: { event: 'charge.completed', data: { id, tx_ref: reference, flw_ref: 'synthetic', status: 'successful', currency: 'MWK', amount: 100, charged_amount: 100, customer: { phone_number: null } } } });
   }
 
@@ -87,7 +101,6 @@ suite('Payment Links backend', () => {
 
   it('validates amount, expiry, reusable capacity, currency and redirect destinations', async () => {
     for (const invalid of [
-      { amountMinor: Number.MAX_SAFE_INTEGER + 1 },
       { expiresAt: new Date(Date.now() - 60_000).toISOString() },
       { reusable: false, maxSuccessfulPayments: 2 },
       { maxSuccessfulPayments: 2_147_483_648 },
@@ -96,8 +109,10 @@ suite('Payment Links backend', () => {
       { redirectUrl: 'https://example.test/return#fragment' },
     ]) {
       const { response } = await create(invalid);
-      expect(response.statusCode, response.body).toBe(400);
+      expect(response.statusCode, response.body).toBe(422);
     }
+    const { response: unsafeAmount } = await create({ amountMinor: Number.MAX_SAFE_INTEGER + 1 });
+    expect(unsafeAmount.statusCode, unsafeAmount.body).toBe(422);
     const { response: unsupportedCurrency } = await create({ currency: 'USD' });
     expect(unsupportedCurrency.statusCode).toBe(422);
     const { response: accepted } = await create({ redirectUrl: 'https://merchant.example.test/paid', reusable: true, maxSuccessfulPayments: 5 });
@@ -165,8 +180,9 @@ suite('Payment Links backend', () => {
     expect((await app.inject({ url: `/v1/payment-links/${created.json().id}`, headers: headers() })).json().status).toBe('ACTIVE');
     const second = await submit(token);
     expect(second.statusCode).toBe(202);
-    verifyTransaction.mockResolvedValueOnce(verified(second.json().reference, { id: 456 }));
-    expect((await webhook(second.json().reference, 456)).statusCode).toBe(202);
+    const providerId = transactionId(second.json().reference);
+    verifyTransaction.mockResolvedValueOnce(verified(second.json().reference, { id: providerId }));
+    expect((await webhook(second.json().reference, providerId)).statusCode).toBe(202);
     expect((await submit(token)).statusCode).toBe(409);
     expect((await app.inject({ url: `/v1/payment-links/${created.json().id}`, headers: headers() })).json().status).toBe('PAID');
   });
@@ -180,8 +196,9 @@ suite('Payment Links backend', () => {
     expect((await app.inject({ url: `/v1/payment-links/${created.json().id}`, headers: headers() })).json().status).toBe('ACTIVE');
     const second = await submit(token);
     expect(second.statusCode).toBe(202);
-    verifyTransaction.mockResolvedValueOnce(verified(second.json().reference, { id: 456 }));
-    expect((await webhook(second.json().reference, 456)).statusCode).toBe(202);
+    const providerId = transactionId(second.json().reference);
+    verifyTransaction.mockResolvedValueOnce(verified(second.json().reference, { id: providerId }));
+    expect((await webhook(second.json().reference, providerId)).statusCode).toBe(202);
     expect((await app.inject({ url: `/v1/payment-links/${created.json().id}`, headers: headers() })).json().status).toBe('PAID');
     expect((await submit(token)).statusCode).toBe(409);
   });
