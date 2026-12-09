@@ -9,11 +9,14 @@ import { CopyButton } from '@/components/ui/CopyButton';
 import { ConfirmationDialog } from '@/components/ui/ConfirmationDialog';
 import { StatusBadge } from '@/components/data-display/StatusBadge';
 import { AmountDisplay } from '@/components/data-display/AmountDisplay';
+import { DataTable, type DataTableColumn } from '@/components/data-display/DataTable';
+import { Pagination } from '@/components/data-display/Pagination';
 import { Skeleton } from '@/components/feedback/Skeleton';
 import { ErrorState } from '@/components/feedback/ErrorState';
 import { usePermission } from '@/hooks/useSession';
 import { ApiError } from '@/services/api/errors';
-import { usePaymentLinkDetail, useDisablePaymentLink } from './usePaymentLinksQueries';
+import { usePaymentLinkDetail, usePaymentLinkPayments, useDisablePaymentLink } from './usePaymentLinksQueries';
+import type { PaymentLinkPayment } from '@/types/payments';
 import { format } from 'date-fns';
 
 function Field({ label, value }: { label: string; value: React.ReactNode }) {
@@ -28,7 +31,9 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
 export function PaymentLinkDetail() {
   const { id } = useParams<{ id: string }>();
   const [confirmDisable, setConfirmDisable] = useState(false);
+  const [paymentsPage, setPaymentsPage] = useState(1);
   const query = usePaymentLinkDetail(id);
+  const paymentsQuery = usePaymentLinkPayments(id, { page: paymentsPage, pageSize: 10 });
   const disableLink = useDisablePaymentLink();
   const canManage = usePermission('payments.links:manage');
 
@@ -46,6 +51,14 @@ export function PaymentLinkDetail() {
   }
 
   const link = query.data;
+
+  const paymentColumns: DataTableColumn<PaymentLinkPayment>[] = [
+    { id: 'reference', header: 'Reference', cell: (payment) => <span className="font-mono text-xs">{payment.reference}</span> },
+    { id: 'amount', header: 'Amount', numeric: true, cell: (payment) => <AmountDisplay amountMinor={payment.amount.amountMinor} currency={payment.amount.currency} size="sm" /> },
+    { id: 'channel', header: 'Method', cell: (payment) => payment.channel === 'MOBILE_MONEY' ? 'Mobile money' : payment.channel === 'BANK_TRANSFER' ? 'Bank transfer' : 'Card', hideBelow: 'sm' },
+    { id: 'status', header: 'Status', cell: (payment) => <StatusBadge status={payment.status} /> },
+    { id: 'created', header: 'Created', cell: (payment) => format(new Date(payment.createdAt), 'd MMM yyyy, HH:mm'), hideBelow: 'md' },
+  ];
 
   return (
     <div>
@@ -98,6 +111,33 @@ export function PaymentLinkDetail() {
           </CardContent>
         </Card>
       </div>
+
+      <section className="mt-6" aria-labelledby="payment-link-history-heading">
+        <div className="mb-3">
+          <h2 id="payment-link-history-heading" className="text-[length:var(--text-h3)] font-semibold text-[var(--color-navy-900)]">Payment history</h2>
+          <p className="mt-1 text-[length:var(--text-body)] text-[var(--color-neutral-600)]">Payments started from this link, with their latest verified status.</p>
+        </div>
+        {paymentsQuery.isError ? (
+          <Card><CardContent><ErrorState title="We couldn't load payment history" message={paymentsQuery.error instanceof ApiError ? paymentsQuery.error.message : 'Please try again.'} onRetry={() => paymentsQuery.refetch()} /></CardContent></Card>
+        ) : (
+          <>
+            <DataTable
+              caption="Payment link payment history"
+              columns={paymentColumns}
+              data={paymentsQuery.data?.data ?? []}
+              getRowKey={(payment) => payment.id}
+              loading={paymentsQuery.isPending}
+              emptyTitle="No payments yet"
+              emptyDescription="Payments made through this link will appear here."
+            />
+            {paymentsQuery.data && (
+              <div className="rounded-b-[var(--radius-md)] border border-t-0 border-[var(--color-neutral-200)] bg-white">
+                <Pagination page={paymentsPage} pageSize={10} total={paymentsQuery.data.total} onPageChange={setPaymentsPage} />
+              </div>
+            )}
+          </>
+        )}
+      </section>
 
       <ConfirmationDialog
         open={confirmDisable}

@@ -17,6 +17,15 @@ export function usePaymentLinkDetail(id: string | undefined) {
   });
 }
 
+export function usePaymentLinkPayments(id: string | undefined, params: { page: number; pageSize: number }) {
+  return useQuery({
+    queryKey: ['paymentLinks', 'payments', id, params],
+    queryFn: ({ signal }) => paymentLinksApi.getPayments(id!, params, { signal }),
+    enabled: Boolean(id),
+    placeholderData: (previous) => previous,
+  });
+}
+
 export function useCreatePaymentLink() {
   const queryClient = useQueryClient();
   return useMutation({
