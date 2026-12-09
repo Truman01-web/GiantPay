@@ -21,7 +21,7 @@ export default function PayoutsPage() {
   const [beneficiaryId, setBeneficiaryId] = useState('');
   const [saveBeneficiary, setSaveBeneficiary] = useState(false);
   const [feeConfirmed, setFeeConfirmed] = useState(false);
-  const [quoteAmount, setQuoteAmount] = useState<number | null>(null);
+  const [quoteInput, setQuoteInput] = useState<{ amount: number | null; connectorId: string }>({ amount: null, connectorId: '' });
   const canRequest = usePermission('payouts:request');
   const canApprove = usePermission('payouts:approve');
   const canReview = usePermission('payouts:review');
@@ -32,8 +32,9 @@ export default function PayoutsPage() {
   const balance = useQuery({ queryKey: ['payouts','balance'], queryFn: ({signal}) => payoutsApi.balance({signal}) });
   const list = useQuery({ queryKey: ['payouts', 'list', page], queryFn: ({ signal }) => payoutsApi.list({ page, pageSize: 20 }, { signal }) });
   const validAmount = parseMoneyInput(amount, 'MWK');
-  useEffect(()=>{setQuoteAmount(null);const timer=window.setTimeout(()=>setQuoteAmount(validAmount??null),500);return()=>window.clearTimeout(timer);},[validAmount,connectorId]);
-  const quote = useQuery({ queryKey:['payouts','quote',quoteAmount,connectorId], queryFn:({signal})=>payoutsApi.quote({amountMinor:quoteAmount!,currency:'MWK',connectorId:Number(connectorId)},{signal}), enabled:Boolean(caps.data&&quoteAmount&&quoteAmount===validAmount&&validAmount>0&&connectorId&&validAmount<=caps.data.amountLimitMinor), retry:false });
+  useEffect(()=>{const timer=window.setTimeout(()=>setQuoteInput({amount:validAmount??null,connectorId}),500);return()=>window.clearTimeout(timer);},[validAmount,connectorId]);
+  const quoteInputIsCurrent = quoteInput.amount === validAmount && quoteInput.connectorId === connectorId;
+  const quote = useQuery({ queryKey:['payouts','quote',quoteInput.amount,quoteInput.connectorId], queryFn:({signal})=>payoutsApi.quote({amountMinor:quoteInput.amount!,currency:'MWK',connectorId:Number(quoteInput.connectorId)},{signal}), enabled:Boolean(caps.data&&quoteInputIsCurrent&&quoteInput.amount!==null&&quoteInput.amount>0&&connectorId&&quoteInput.amount<=caps.data.amountLimitMinor), retry:false });
   const create = useMutation({ mutationFn: async () => {
     let selectedBeneficiaryId=beneficiaryId||undefined;
     if(!selectedBeneficiaryId&&saveBeneficiary){const saved=await payoutsApi.saveBeneficiary({connectorId:Number(connectorId),beneficiaryName,beneficiaryAccountNumber});selectedBeneficiaryId=saved.id;}
