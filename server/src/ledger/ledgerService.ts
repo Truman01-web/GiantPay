@@ -50,27 +50,30 @@ async function postEntry(client: pg.PoolClient, input: {
   return { entryId, created: true };
 }
 
-export async function reservePayout(client: pg.PoolClient, payout: { id: string; merchant_id: string; reference: string; amount_minor: string | number; currency: string }, actorId: string) {
+export async function reservePayout(client: pg.PoolClient, payout: { id: string; merchant_id: string; reference: string; amount_minor: string | number; merchant_fee_minor?: string | number; currency: string }, actorId: string) {
   if (!/^[A-Z]{3}$/.test(payout.currency)) throw new LedgerError('ACCOUNTING_DATA_INVALID','Payout currency is invalid.');
-  const amount = minor(payout.amount_minor,'payout amount');
-  if (amount <= 0n) throw new LedgerError('ACCOUNTING_DATA_INVALID','Payout amount must be positive.');
+  const principal = minor(payout.amount_minor,'payout amount'), fee = minor(payout.merchant_fee_minor ?? 0,'merchant payout fee');
+  const amount = principal + fee;
+  if (principal <= 0n) throw new LedgerError('ACCOUNTING_DATA_INVALID','Payout amount must be positive.');
   return postEntry(client,{merchantId:payout.merchant_id,sourceType:'PAYOUT_RESERVATION',sourceId:payout.id,sourceEventId:'reserved',description:`Payout funds reserved ${payout.reference}`,actorId,postings:[
     {owner:'MERCHANT',merchantId:payout.merchant_id,code:'MERCHANT_PAYABLE',name:'Merchant payable',direction:'DEBIT',amount,currency:payout.currency},
     {owner:'MERCHANT',merchantId:payout.merchant_id,code:'MERCHANT_PAYOUT_PENDING',name:'Merchant payout pending',direction:'CREDIT',amount,currency:payout.currency},
   ]});
 }
 
-export async function settlePayout(client: pg.PoolClient, payout: { id: string; merchant_id: string; reference: string; amount_minor: string | number; provider_fee_minor: string | number; currency: string; provider_transaction_reference: string }, actorId: string | null = null) {
+export async function settlePayout(client: pg.PoolClient, payout: { id: string; merchant_id: string; reference: string; amount_minor: string | number; merchant_fee_minor?: string | number; provider_fee_minor: string | number; provider_fee_deduction_rule: 'CC'|'CM'; currency: string; provider_transaction_reference: string }, actorId: string | null = null) {
   if (!/^[A-Z]{3}$/.test(payout.currency)) throw new LedgerError('ACCOUNTING_DATA_INVALID','Payout currency is invalid.');
-  const amount = minor(payout.amount_minor,'payout amount'), fee = minor(payout.provider_fee_minor,'provider fee');
+  if (!['CC','CM'].includes(payout.provider_fee_deduction_rule)) throw new LedgerError('ACCOUNTING_DATA_INVALID','The OneKhusa provider fee deduction rule is unconfirmed.');
+  const amount = minor(payout.amount_minor,'payout amount'), merchantFee = minor(payout.merchant_fee_minor ?? 0,'merchant payout fee'), providerFee = minor(payout.provider_fee_minor,'provider fee');
   if (amount <= 0n) throw new LedgerError('ACCOUNTING_DATA_INVALID','Payout amount must be positive.');
   const settled = await postEntry(client,{merchantId:payout.merchant_id,sourceType:'PAYOUT_SETTLEMENT',sourceId:payout.id,sourceEventId:`success:${payout.provider_transaction_reference}`,description:`Payout completed ${payout.reference}`,actorId,postings:[
-    {owner:'MERCHANT',merchantId:payout.merchant_id,code:'MERCHANT_PAYOUT_PENDING',name:'Merchant payout pending',direction:'DEBIT',amount,currency:payout.currency},
+    {owner:'MERCHANT',merchantId:payout.merchant_id,code:'MERCHANT_PAYOUT_PENDING',name:'Merchant payout pending',direction:'DEBIT',amount:amount+merchantFee,currency:payout.currency},
     {owner:'PLATFORM',merchantId:null,code:'PROVIDER_CLEARING',name:'Provider clearing',direction:'CREDIT',amount,currency:payout.currency},
+    ...(merchantFee > 0n ? [{owner:'PLATFORM' as const,merchantId:null,code:'PLATFORM_FEE_REVENUE' as const,name:'Payout fee revenue',direction:'CREDIT' as const,amount:merchantFee,currency:payout.currency}] : []),
   ]});
-  if (fee > 0n) await postEntry(client,{merchantId:payout.merchant_id,sourceType:'PAYOUT_PROVIDER_FEE',sourceId:payout.id,sourceEventId:`fee:${payout.provider_transaction_reference}`,description:`OneKhusa payout processing cost ${payout.reference}`,actorId,postings:[
-    {owner:'PLATFORM',merchantId:null,code:'PLATFORM_PROVIDER_EXPENSE',name:'Provider processing expense',direction:'DEBIT',amount:fee,currency:payout.currency},
-    {owner:'PLATFORM',merchantId:null,code:'PROVIDER_CLEARING',name:'Provider clearing',direction:'CREDIT',amount:fee,currency:payout.currency},
+  if (providerFee > 0n && payout.provider_fee_deduction_rule==='CM') await postEntry(client,{merchantId:payout.merchant_id,sourceType:'PAYOUT_PROVIDER_FEE',sourceId:payout.id,sourceEventId:`fee:${payout.provider_transaction_reference}`,description:`OneKhusa payout processing cost ${payout.reference}`,actorId,postings:[
+    {owner:'PLATFORM',merchantId:null,code:'PLATFORM_PROVIDER_EXPENSE',name:'Provider processing expense',direction:'DEBIT',amount:providerFee,currency:payout.currency},
+    {owner:'PLATFORM',merchantId:null,code:'PROVIDER_CLEARING',name:'Provider clearing',direction:'CREDIT',amount:providerFee,currency:payout.currency},
   ]});
   return settled;
 }

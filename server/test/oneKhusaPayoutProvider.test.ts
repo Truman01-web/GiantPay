@@ -37,6 +37,17 @@ describe('OneKhusa single payout provider adapter', () => {
     await expect(client.getAccessToken(credentials)).rejects.toMatchObject({ definiteRejection: false } satisfies Partial<OneKhusaPayoutError>);
   });
 
+  it('uses the current documented transaction-code fee quote contract', async () => {
+    const quote={currencyCode:'MWK',transactionAmount:100,convenienceFeeAmount:1,transactionFeeAmount:2,merchantFeeAmount:0,governmentLevyFeeAmount:0.1,totalFeeBeforeVat:3.1,vatAmount:0.5,netFeeAmount:3.6};
+    const fetcher=vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({accessToken:'x'.repeat(24),expiryInMinutes:15}),{status:200}))
+      .mockResolvedValueOnce(new Response(JSON.stringify(quote),{status:200}));
+    const provider=new OneKhusaPayoutProvider(credentials,new RealOneKhusaPayoutClient(500,fetcher));
+    await expect(provider.calculatePayoutFee('MBA',100)).resolves.toEqual(quote);
+    expect(fetcher.mock.calls[1]?.[0]).toBe('https://api.onekhusa.com/sandbox/v1/merchants/fees/calculate');
+    expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body))).toEqual({merchantAccountNumber:35253486,feeType:'D',transactionCode:'MBA',transactionAmount:100});
+  });
+
   it('verifies the event-specific HMAC-SHA512 against the exact webhook bytes', () => {
     const secret = 'event-secret';
     const raw = Buffer.from(JSON.stringify({

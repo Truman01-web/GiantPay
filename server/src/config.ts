@@ -72,11 +72,16 @@ const schema = z.object({
   ONEKHUSA_WEBHOOK_SECRET_FAILED: optionalSecret,
   ONEKHUSA_WEBHOOK_SECRET_REVERSED: optionalSecret,
   ONEKHUSA_PAYOUTS_ENABLED: z.enum(['true','false']).default('false').transform(value=>value==='true'),
+  ONEKHUSA_PAYOUT_RECOVERY_ENABLED: z.enum(['true','false']).default('false').transform(value=>value==='true'),
   ONEKHUSA_PAYOUT_BASE_URL: z.string().url().default('https://api.onekhusa.com/sandbox/v1'),
   ONEKHUSA_PAYOUT_AUTH_LEVEL: z.coerce.number().int().refine(value => [2,4,6].includes(value)).optional(),
+  ONEKHUSA_PAYOUT_FEE_DEDUCTION_RULE: z.enum(['CC','CM']).optional(),
   ONEKHUSA_PAYOUT_CONNECTORS_JSON: z.string().default('[]'),
   ONEKHUSA_PAYOUT_MAX_AMOUNT_MINOR: z.coerce.number().int().positive().optional(),
   ONEKHUSA_PAYOUT_DAILY_LIMIT_MINOR: z.coerce.number().int().positive().optional(),
+  // Explicit GiantPay merchant pricing. Zero is valid only when deliberately configured.
+  PAYOUT_MERCHANT_FEE_BPS: z.coerce.number().int().min(0).max(10000).optional(),
+  PAYOUT_MERCHANT_FEE_FIXED_MINOR: z.coerce.number().int().min(0).optional(),
   PAYOUT_BENEFICIARY_ENCRYPTION_KEY: optionalSecret,
   ONEKHUSA_PAYOUT_WEBHOOK_SECRET_SUCCESS: optionalSecret,
   ONEKHUSA_PAYOUT_WEBHOOK_SECRET_FAILED: optionalSecret,
@@ -197,8 +202,12 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): z.output<ty
       throw new Error('OneKhusa API credentials, organisation ID, and merchant account number are required for sandbox payouts.');
     if (!config.ONEKHUSA_PAYOUT_AUTH_LEVEL)
       throw new Error('ONEKHUSA_PAYOUT_AUTH_LEVEL must match the authorization level confirmed for the OneKhusa account.');
+    if (!config.ONEKHUSA_PAYOUT_FEE_DEDUCTION_RULE)
+      throw new Error('ONEKHUSA_PAYOUT_FEE_DEDUCTION_RULE must match the provider account rule (CC or CM).');
     if (!config.ONEKHUSA_PAYOUT_MAX_AMOUNT_MINOR || !config.ONEKHUSA_PAYOUT_DAILY_LIMIT_MINOR)
       throw new Error('OneKhusa payout transaction and daily limits must be explicitly configured.');
+    if (config.PAYOUT_MERCHANT_FEE_BPS === undefined || config.PAYOUT_MERCHANT_FEE_FIXED_MINOR === undefined)
+      throw new Error('Merchant payout fee basis points and fixed amount must be explicitly configured, including an explicit zero when waived.');
     if (!config.PAYOUT_BENEFICIARY_ENCRYPTION_KEY || config.PAYOUT_BENEFICIARY_ENCRYPTION_KEY.length < 32)
       throw new Error('PAYOUT_BENEFICIARY_ENCRYPTION_KEY must contain at least 32 characters.');
     if (!config.ONEKHUSA_PAYOUT_WEBHOOK_SECRET_SUCCESS || !config.ONEKHUSA_PAYOUT_WEBHOOK_SECRET_FAILED || !config.ONEKHUSA_PAYOUT_WEBHOOK_SECRET_REVERSED)
@@ -213,6 +222,10 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): z.output<ty
     if (!valid || new Set(connectors.map((item: any) => item.id)).size !== connectors.length)
       throw new Error('OneKhusa payout connectors require unique numeric IDs, labels, and MOBILE_MONEY or BANK types.');
   }
+  if (config.ONEKHUSA_PAYOUT_RECOVERY_ENABLED && !config.ONEKHUSA_PAYOUTS_ENABLED)
+    throw new Error('OneKhusa payout recovery requires sandbox payout configuration to be enabled.');
+  if (config.ONEKHUSA_PAYOUT_RECOVERY_ENABLED && (config.NODE_ENV === 'production' || config.DEPLOYMENT_ENVIRONMENT === 'production' || config.REAL_PAYOUTS_ENABLED))
+    throw new Error('Automated OneKhusa payout recovery is restricted to the sandbox.');
   if (config.EXTERNAL_DELIVERY_ENABLED) {
     if (config.NODE_ENV === 'test') throw new Error('External delivery is forbidden during automated tests');
     if (config.EMAIL_PROVIDER !== 'smtp') throw new Error('EMAIL_PROVIDER=smtp is required when external delivery is enabled');

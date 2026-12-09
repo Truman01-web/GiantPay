@@ -41,6 +41,18 @@ export interface OneKhusaPayoutStatus {
   beneficiaryAccountNumber?: number | string;
 }
 
+export interface OneKhusaFeeQuote {
+  currencyCode: string;
+  transactionAmount: number;
+  convenienceFeeAmount: number;
+  transactionFeeAmount: number;
+  merchantFeeAmount: number;
+  governmentLevyFeeAmount: number;
+  totalFeeBeforeVat: number;
+  vatAmount: number;
+  netFeeAmount: number;
+}
+
 export interface OneKhusaPayoutWebhook {
   event: 'payout.success' | 'payout.failed' | 'payout.reversed';
   sourceReferenceNumber: string;
@@ -64,6 +76,7 @@ export interface OneKhusaPayoutClient {
   addSinglePayout(input: OneKhusaPayoutInput, merchantAccountNumber: number, accessToken: string, idempotencyKey: string): Promise<OneKhusaPayoutAcknowledgement>;
   getSinglePayout(merchantAccountNumber: number, transactionReferenceNumber: string, accessToken: string): Promise<OneKhusaPayoutStatus>;
   findSinglePayout(merchantAccountNumber: number, sourceReferenceNumber: string, transactionDate: string, accessToken: string): Promise<OneKhusaPayoutStatus[]>;
+  calculatePayoutFee(merchantAccountNumber: number, transactionCode: 'MBA'|'MMW', transactionAmount: number, accessToken: string): Promise<OneKhusaFeeQuote>;
   reviewSinglePayout(merchantAccountNumber: number, transactionReferenceNumber: string, actionedBy: string, accessToken: string, idempotencyKey: string): Promise<OneKhusaPayoutAcknowledgement>;
   approveSinglePayout(merchantAccountNumber: number, transactionReferenceNumber: string, actionedBy: string, accessToken: string, idempotencyKey: string): Promise<OneKhusaPayoutAcknowledgement>;
 }
@@ -92,11 +105,22 @@ const statusResponse = z.object({
   responseMessage: z.string().max(300).optional(),
   beneficiaryAccountNumber: z.union([z.number().int(), z.string()]).optional(),
 }).passthrough();
+const feeQuoteResponse = z.object({
+  currencyCode: z.string().length(3),
+  transactionAmount: z.number().finite().nonnegative(),
+  convenienceFeeAmount: z.number().finite().nonnegative(),
+  transactionFeeAmount: z.number().finite().nonnegative(),
+  merchantFeeAmount: z.number().finite().nonnegative(),
+  governmentLevyFeeAmount: z.number().finite().nonnegative(),
+  totalFeeBeforeVat: z.number().finite().nonnegative(),
+  vatAmount: z.number().finite().nonnegative(),
+  netFeeAmount: z.number().finite().nonnegative(),
+}).passthrough();
 const payoutWebhook = z.object({
   sourceReferenceNumber: z.string().min(5).max(100),
   transactionReferenceNumber: z.string().min(1).max(100),
   transactionAmount: z.number().finite().positive(),
-  transactionFee: z.number().finite().nonnegative().default(0),
+  transactionFee: z.number().finite().nonnegative(),
   transactionStatusCode: z.enum(['S','F','R']),
   responseCode: z.string().min(1).max(40),
   connectorId: z.number().int().positive(),
@@ -181,6 +205,16 @@ export class RealOneKhusaPayoutClient implements OneKhusaPayoutClient {
     });
   }
 
+  async calculatePayoutFee(merchantAccountNumber: number, transactionCode: 'MBA'|'MMW', transactionAmount: number, accessToken: string) {
+    const raw = await this.request<unknown>(inputBase(this), 'POST', '/merchants/fees/calculate', {
+      merchantAccountNumber, feeType: 'D', transactionCode, transactionAmount,
+    }, this.auth(accessToken));
+    const parsed = feeQuoteResponse.safeParse(raw);
+    if (!parsed.success || parsed.data.currencyCode !== 'MWK' || parsed.data.transactionAmount !== transactionAmount)
+      throw new OneKhusaPayoutError('OneKhusa returned an invalid or mismatched payout fee quote.');
+    return parsed.data;
+  }
+
   async reviewSinglePayout(merchantAccountNumber: number, transactionReferenceNumber: string, actionedBy: string, accessToken: string, idempotencyKey: string) {
     const raw = await this.request<unknown>(inputBase(this), 'PUT', '/disbursements/single/review', { merchantAccountNumber, transactionReferenceNumber, actionedBy }, this.auth(accessToken,idempotencyKey));
     const parsed = acknowledgement.safeParse(raw);
@@ -222,6 +256,9 @@ export class OneKhusaPayoutProvider {
   }
   async findPayouts(sourceReferenceNumber: string, transactionDate: string) {
     return this.client.findSinglePayout(this.credentials.merchantAccountNumber, sourceReferenceNumber, transactionDate, await this.accessToken());
+  }
+  async calculatePayoutFee(transactionCode: 'MBA'|'MMW', transactionAmount: number) {
+    return this.client.calculatePayoutFee(this.credentials.merchantAccountNumber, transactionCode, transactionAmount, await this.accessToken());
   }
   async reviewPayout(transactionReferenceNumber: string, actionedBy: string, idempotencyKey: string) {
     return this.client.reviewSinglePayout(this.credentials.merchantAccountNumber, transactionReferenceNumber, actionedBy, await this.accessToken(), idempotencyKey);

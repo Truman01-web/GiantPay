@@ -114,31 +114,32 @@ suite('immutable ledger and outbox', () => {
     expect((await db.query(`SELECT status,attempt_count,last_error FROM outbox_events WHERE id='o1'`)).rows[0]).toMatchObject({ status: 'FAILED', attempt_count: 1, last_error: 'temporary internal failure' });
   });
 
-  it('reserves available merchant balance and posts successful payout and provider fee entries', async () => {
+  it('reserves the merchant payout fee and posts balanced payout, fee revenue, and provider cost entries', async () => {
     await transaction(db, (client) => postSuccessfulPayment(client, payment, 'payout-fund'));
-    const payout = { id: 'po1', merchant_id: 'm1', reference: 'PO-1', amount_minor: 600, currency: 'MWK', provider_fee_minor: 10, provider_transaction_reference: 'provider-1' };
+    const payout = { id: 'po1', merchant_id: 'm1', reference: 'PO-1', amount_minor: 600, merchant_fee_minor: 50, provider_fee_deduction_rule:'CM' as const, currency: 'MWK', provider_fee_minor: 10, provider_transaction_reference: 'provider-1' };
     await transaction(db, (client) => reservePayout(client, payout, 'u1'));
     await transaction(db, (client) => settlePayout(client, payout));
     const balances = await db.query(`SELECT a.code,sum(CASE p.direction WHEN 'CREDIT' THEN p.amount_minor ELSE -p.amount_minor END)::text balance FROM ledger_accounts a JOIN journal_postings p ON p.account_id=a.id WHERE a.merchant_id='m1' GROUP BY a.code`);
-    expect(Object.fromEntries(balances.rows.map((row) => [row.code,row.balance]))).toEqual({ MERCHANT_PAYABLE: '375', MERCHANT_PAYOUT_PENDING: '0' });
+    expect(Object.fromEntries(balances.rows.map((row) => [row.code,row.balance]))).toEqual({ MERCHANT_PAYABLE: '325', MERCHANT_PAYOUT_PENDING: '0' });
     const provider = await db.query(`SELECT a.code,sum(CASE p.direction WHEN 'DEBIT' THEN p.amount_minor ELSE -p.amount_minor END)::text balance FROM ledger_accounts a JOIN journal_postings p ON p.account_id=a.id WHERE a.owner_type='PLATFORM' GROUP BY a.code`);
-    expect(Object.fromEntries(provider.rows.map((row) => [row.code,row.balance]))).toMatchObject({ PROVIDER_CLEARING: '390', PLATFORM_PROVIDER_EXPENSE: '10' });
+    expect(Object.fromEntries(provider.rows.map((row) => [row.code,row.balance]))).toMatchObject({ PROVIDER_CLEARING: '390', PLATFORM_PROVIDER_EXPENSE: '10', PLATFORM_FEE_REVENUE: '-70' });
   });
 
   it('releases a failed payout reservation and reverses a later provider reversal immutably', async () => {
     await transaction(db, (client) => postSuccessfulPayment(client, payment, 'payout-recovery-fund'));
-    const payout = { id: 'po2', merchant_id: 'm1', reference: 'PO-2', amount_minor: 600, currency: 'MWK', provider_fee_minor: 10, provider_transaction_reference: 'provider-2' };
+    const payout = { id: 'po2', merchant_id: 'm1', reference: 'PO-2', amount_minor: 600, merchant_fee_minor: 50, currency: 'MWK', provider_fee_minor: 10, provider_transaction_reference: 'provider-2' };
     await transaction(db, (client) => reservePayout(client, payout, 'u1'));
     await transaction(db, (client) => releasePayoutReservation(client, payout.id, 'Provider payout failed.', 'u1'));
     const available = await db.query(`SELECT sum(CASE p.direction WHEN 'CREDIT' THEN p.amount_minor ELSE -p.amount_minor END)::text balance FROM ledger_accounts a JOIN journal_postings p ON p.account_id=a.id WHERE a.owner_type='MERCHANT' AND a.merchant_id='m1' AND a.code='MERCHANT_PAYABLE'`);
     expect(available.rows[0].balance).toBe('975');
 
-    const reversed = { ...payout, id: 'po3', reference: 'PO-3', provider_transaction_reference: 'provider-3' };
+    const reversed = { ...payout, id: 'po3', reference: 'PO-3', provider_fee_deduction_rule:'CC' as const, provider_transaction_reference: 'provider-3' };
     await transaction(db, (client) => reservePayout(client, reversed, 'u1'));
     await transaction(db, (client) => settlePayout(client, reversed));
     await transaction(db, (client) => reversePayoutSettlement(client, reversed, 'Provider reported reversal.', 'u1'));
     const after = await db.query(`SELECT a.code,sum(CASE p.direction WHEN 'CREDIT' THEN p.amount_minor ELSE -p.amount_minor END)::text balance FROM ledger_accounts a JOIN journal_postings p ON p.account_id=a.id WHERE a.merchant_id='m1' GROUP BY a.code`);
     expect(Object.fromEntries(after.rows.map((row) => [row.code,row.balance]))).toEqual({ MERCHANT_PAYABLE: '975', MERCHANT_PAYOUT_PENDING: '0' });
-    expect(Number((await db.query(`SELECT count(*) FROM journal_entries WHERE reversed_entry_id IS NOT NULL`)).rows[0].count)).toBe(4);
+    expect(Number((await db.query(`SELECT count(*) FROM journal_entries WHERE reversed_entry_id IS NOT NULL`)).rows[0].count)).toBe(3);
+    expect(Number((await db.query(`SELECT count(*) FROM journal_entries WHERE source_type='PAYOUT_PROVIDER_FEE' AND source_id='po3'`)).rows[0].count)).toBe(0);
   });
 });

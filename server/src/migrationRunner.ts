@@ -33,6 +33,7 @@ export const EXPECTED_MIGRATIONS = [
   '026_kyc_kyb_evidence_review.sql',
   '027_append_only_audit_truncate.sql',
   '028_payout_foundation.sql',
+  '029_payout_pricing_beneficiaries.sql',
 ] as const;
 
 export async function applyMigrations(db: Db, directory = resolve('migrations')) {
