@@ -16,6 +16,7 @@ export const newToken = () => randomBytes(32).toString('base64url');
 
 export interface Actor {
   id: string; merchantId: string | null; name: string; email: string; role: string;
+  merchantUserId?: string;
   permissions: string[]; mfaEnabled: boolean; merchantName: string | null; environment: 'sandbox' | 'production';
   authType?: 'session' | 'apiKey'; apiKeyId?: string;
   sessionContext?: 'MERCHANT' | 'STAFF'; staffProfile?: string | null;
@@ -74,7 +75,7 @@ export function authenticateSessionOrApiKey(db: Db, pepper: string,rateLimits:Ra
     const match = /^Bearer ([^\s]+)$/.exec(authorization);
     const row = match ? await verifyApiKey(db, match[1]!, pepper) : null;
     if (!row) { await rateLimit(rateLimits,config,'invalid-api-key',10,900,r=>`${r.ip}:${match?.[1]??'malformed'}`)(request,reply);if(reply.sent)return;return reply.code(401).send(apiError(request, 'UNAUTHENTICATED', 'Authentication failed.')); }
-    request.actor = { id: `api_key:${row.id}`, merchantId: row.merchant_id, name: row.name, email: '', role: 'API_KEY', permissions: row.scopes, mfaEnabled: false, merchantName: row.merchant_name, environment: row.environment, authType: 'apiKey', apiKeyId: row.id };
+    request.actor = { id: `api_key:${row.id}`, merchantId: row.merchant_id, merchantUserId: row.created_by, name: row.name, email: row.creator_email, role: 'API_KEY', permissions: row.scopes, mfaEnabled: false, merchantName: row.merchant_name, environment: row.environment, authType: 'apiKey', apiKeyId: row.id };
     }
     if(reply.sent||!request.actor)return;
     if(['POST','PATCH','DELETE'].includes(request.method)&&(/^\/v1\/(payment-links|refunds)(\/|$)/.test(request.url)||/^\/v1\/admin\/refunds\//.test(request.url))){

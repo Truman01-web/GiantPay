@@ -46,6 +46,7 @@ import {
   RefundsPage,
   RefundDetailPage,
   SettlementsPage,
+  PayoutsPage,
   SettlementDetailPage,
   ReconciliationPage,
   ReconciliationRunDetailPage,
@@ -73,6 +74,8 @@ import {
   AdminRefundsPage,
   PendingRefundApprovalsPage,
   AdminSettlementsPage,
+  AdminPayoutsPage,
+  AdminPayoutDetailPage,
   AdminReconciliationPage,
   AdminExceptionsPage,
   AdminExceptionDetailPage,
@@ -247,6 +250,14 @@ const allRoutes:RouteObject[] = [
         ),
       },
 
+      {
+        path: '/payouts',
+        element: (
+          <RequirePermission anyOf={['payouts:read', 'payouts:request']}>
+            <PayoutsPage />
+          </RequirePermission>
+        ),
+      },
       {
         path: '/settlements',
         element: (
@@ -469,6 +480,22 @@ const allRoutes:RouteObject[] = [
         element: (
           <RequirePermission permission="admin.refunds:approve">
             <PendingRefundApprovalsPage />
+          </RequirePermission>
+        ),
+      },
+      {
+        path: '/admin/payouts',
+        element: (
+          <RequirePermission permission="platform.payouts.read">
+            <AdminPayoutsPage />
+          </RequirePermission>
+        ),
+      },
+      {
+        path: '/admin/payouts/:id',
+        element: (
+          <RequirePermission permission="platform.payouts.read">
+            <AdminPayoutDetailPage />
           </RequirePermission>
         ),
       },

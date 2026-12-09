@@ -71,6 +71,16 @@ const schema = z.object({
   ONEKHUSA_WEBHOOK_SECRET_SUCCESS: optionalSecret,
   ONEKHUSA_WEBHOOK_SECRET_FAILED: optionalSecret,
   ONEKHUSA_WEBHOOK_SECRET_REVERSED: optionalSecret,
+  ONEKHUSA_PAYOUTS_ENABLED: z.enum(['true','false']).default('false').transform(value=>value==='true'),
+  ONEKHUSA_PAYOUT_BASE_URL: z.string().url().default('https://api.onekhusa.com/sandbox/v1'),
+  ONEKHUSA_PAYOUT_AUTH_LEVEL: z.coerce.number().int().refine(value => [2,4,6].includes(value)).optional(),
+  ONEKHUSA_PAYOUT_CONNECTORS_JSON: z.string().default('[]'),
+  ONEKHUSA_PAYOUT_MAX_AMOUNT_MINOR: z.coerce.number().int().positive().optional(),
+  ONEKHUSA_PAYOUT_DAILY_LIMIT_MINOR: z.coerce.number().int().positive().optional(),
+  PAYOUT_BENEFICIARY_ENCRYPTION_KEY: optionalSecret,
+  ONEKHUSA_PAYOUT_WEBHOOK_SECRET_SUCCESS: optionalSecret,
+  ONEKHUSA_PAYOUT_WEBHOOK_SECRET_FAILED: optionalSecret,
+  ONEKHUSA_PAYOUT_WEBHOOK_SECRET_REVERSED: optionalSecret,
   WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().positive().max(900).default(300),
   OUTBOX_WORKER_ENABLED: z.enum(['true','false']).default('false').transform((value) => value === 'true'),
   OUTBOX_POLL_MS: z.coerce.number().int().min(100).max(60_000).default(1000),
@@ -110,6 +120,8 @@ const mountedSecrets = [
   'FLW_SECRET_KEY', 'FLW_PUBLIC_KEY', 'FLW_SECRET_HASH',
   'ONEKHUSA_API_KEY', 'ONEKHUSA_API_SECRET',
   'ONEKHUSA_WEBHOOK_SECRET_SUCCESS', 'ONEKHUSA_WEBHOOK_SECRET_FAILED', 'ONEKHUSA_WEBHOOK_SECRET_REVERSED',
+  'ONEKHUSA_PAYOUT_WEBHOOK_SECRET_SUCCESS', 'ONEKHUSA_PAYOUT_WEBHOOK_SECRET_FAILED', 'ONEKHUSA_PAYOUT_WEBHOOK_SECRET_REVERSED',
+  'PAYOUT_BENEFICIARY_ENCRYPTION_KEY',
   'EVIDENCE_ENCRYPTION_KEY', 'EVIDENCE_DECRYPTION_KEYS', 'MALWARE_SCANNER_TOKEN',
 ] as const;
 
@@ -175,6 +187,31 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): z.output<ty
     if (config.DEPLOYMENT_ENVIRONMENT === 'production') {
       throw new Error('OneKhusa production collections are disabled: base URL and credentials are not yet confirmed.');
     }
+  }
+  if (config.ONEKHUSA_PAYOUTS_ENABLED) {
+    if (config.NODE_ENV === 'production' || config.DEPLOYMENT_ENVIRONMENT === 'production' || config.REAL_PAYOUTS_ENABLED)
+      throw new Error('OneKhusa payout execution is disabled in production.');
+    if (config.ONEKHUSA_PAYOUT_BASE_URL !== 'https://api.onekhusa.com/sandbox/v1')
+      throw new Error('OneKhusa payout execution is restricted to the official sandbox endpoint.');
+    if (!config.ONEKHUSA_API_KEY || !config.ONEKHUSA_API_SECRET || !config.ONEKHUSA_ORGANISATION_ID || !config.ONEKHUSA_MERCHANT_ACCOUNT_NUMBER)
+      throw new Error('OneKhusa API credentials, organisation ID, and merchant account number are required for sandbox payouts.');
+    if (!config.ONEKHUSA_PAYOUT_AUTH_LEVEL)
+      throw new Error('ONEKHUSA_PAYOUT_AUTH_LEVEL must match the authorization level confirmed for the OneKhusa account.');
+    if (!config.ONEKHUSA_PAYOUT_MAX_AMOUNT_MINOR || !config.ONEKHUSA_PAYOUT_DAILY_LIMIT_MINOR)
+      throw new Error('OneKhusa payout transaction and daily limits must be explicitly configured.');
+    if (!config.PAYOUT_BENEFICIARY_ENCRYPTION_KEY || config.PAYOUT_BENEFICIARY_ENCRYPTION_KEY.length < 32)
+      throw new Error('PAYOUT_BENEFICIARY_ENCRYPTION_KEY must contain at least 32 characters.');
+    if (!config.ONEKHUSA_PAYOUT_WEBHOOK_SECRET_SUCCESS || !config.ONEKHUSA_PAYOUT_WEBHOOK_SECRET_FAILED || !config.ONEKHUSA_PAYOUT_WEBHOOK_SECRET_REVERSED)
+      throw new Error('All three OneKhusa payout webhook event secrets are required.');
+    let connectors: unknown;
+    try { connectors = JSON.parse(config.ONEKHUSA_PAYOUT_CONNECTORS_JSON); }
+    catch { throw new Error('ONEKHUSA_PAYOUT_CONNECTORS_JSON must be valid JSON.'); }
+    if (!Array.isArray(connectors) || connectors.length === 0) throw new Error('At least one confirmed OneKhusa payout connector is required.');
+    const valid = connectors.every((item: any) => item && Number.isSafeInteger(item.id) && item.id > 0 &&
+      typeof item.label === 'string' && item.label.trim().length > 0 && item.label.length <= 80 &&
+      ['MOBILE_MONEY','BANK'].includes(item.type));
+    if (!valid || new Set(connectors.map((item: any) => item.id)).size !== connectors.length)
+      throw new Error('OneKhusa payout connectors require unique numeric IDs, labels, and MOBILE_MONEY or BANK types.');
   }
   if (config.EXTERNAL_DELIVERY_ENABLED) {
     if (config.NODE_ENV === 'test') throw new Error('External delivery is forbidden during automated tests');

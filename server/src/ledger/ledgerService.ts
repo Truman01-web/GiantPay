@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { newId } from '../security.js';
 
-type AccountCode = 'PROVIDER_CLEARING' | 'MERCHANT_PAYABLE' | 'PLATFORM_FEE_REVENUE' | 'TAX_PAYABLE' | 'REFUND_CLEARING' | 'SUSPENSE';
+type AccountCode = 'PROVIDER_CLEARING' | 'MERCHANT_PAYABLE' | 'PLATFORM_FEE_REVENUE' | 'TAX_PAYABLE' | 'REFUND_CLEARING' | 'SUSPENSE' | 'MERCHANT_PAYOUT_PENDING' | 'PLATFORM_PROVIDER_EXPENSE';
 interface PaymentRow { id: string; merchant_id: string; reference: string; gross_minor: string | number; fee_minor: string | number; tax_minor: string | number; currency: string }
 
 export class LedgerError extends Error {
@@ -25,6 +25,75 @@ async function account(client: pg.PoolClient, owner: 'PLATFORM' | 'MERCHANT', me
     [owner, merchantId, code, currency],
   );
   return existing.rows[0].id as string;
+}
+
+async function postEntry(client: pg.PoolClient, input: {
+  merchantId: string; sourceType: string; sourceId: string; sourceEventId: string;
+  description: string; actorId?: string | null;
+  postings: Array<{ owner: 'PLATFORM' | 'MERCHANT'; merchantId: string | null; code: AccountCode; name: string; direction: 'DEBIT' | 'CREDIT'; amount: bigint; currency: string }>;
+}) {
+  const inserted = await client.query(
+    `INSERT INTO journal_entries(id,merchant_id,source_type,source_id,source_event_id,description,actor_id)
+     VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(source_type,source_id,source_event_id) DO NOTHING RETURNING id`,
+    [newId('jne'),input.merchantId,input.sourceType,input.sourceId,input.sourceEventId,input.description,input.actorId ?? null],
+  );
+  if (!inserted.rowCount) {
+    const existing = await client.query('SELECT id FROM journal_entries WHERE source_type=$1 AND source_id=$2 AND source_event_id=$3', [input.sourceType,input.sourceId,input.sourceEventId]);
+    return { entryId: existing.rows[0].id as string, created: false };
+  }
+  const entryId = inserted.rows[0].id as string;
+  for (const posting of input.postings) {
+    if (posting.amount <= 0n) continue;
+    const accountId = await account(client,posting.owner,posting.merchantId,posting.code,posting.currency,posting.name);
+    await client.query('INSERT INTO journal_postings(id,entry_id,account_id,direction,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6)',[newId('jnp'),entryId,accountId,posting.direction,posting.amount.toString(),posting.currency]);
+  }
+  return { entryId, created: true };
+}
+
+export async function reservePayout(client: pg.PoolClient, payout: { id: string; merchant_id: string; reference: string; amount_minor: string | number; currency: string }, actorId: string) {
+  if (!/^[A-Z]{3}$/.test(payout.currency)) throw new LedgerError('ACCOUNTING_DATA_INVALID','Payout currency is invalid.');
+  const amount = minor(payout.amount_minor,'payout amount');
+  if (amount <= 0n) throw new LedgerError('ACCOUNTING_DATA_INVALID','Payout amount must be positive.');
+  return postEntry(client,{merchantId:payout.merchant_id,sourceType:'PAYOUT_RESERVATION',sourceId:payout.id,sourceEventId:'reserved',description:`Payout funds reserved ${payout.reference}`,actorId,postings:[
+    {owner:'MERCHANT',merchantId:payout.merchant_id,code:'MERCHANT_PAYABLE',name:'Merchant payable',direction:'DEBIT',amount,currency:payout.currency},
+    {owner:'MERCHANT',merchantId:payout.merchant_id,code:'MERCHANT_PAYOUT_PENDING',name:'Merchant payout pending',direction:'CREDIT',amount,currency:payout.currency},
+  ]});
+}
+
+export async function settlePayout(client: pg.PoolClient, payout: { id: string; merchant_id: string; reference: string; amount_minor: string | number; provider_fee_minor: string | number; currency: string; provider_transaction_reference: string }, actorId: string | null = null) {
+  if (!/^[A-Z]{3}$/.test(payout.currency)) throw new LedgerError('ACCOUNTING_DATA_INVALID','Payout currency is invalid.');
+  const amount = minor(payout.amount_minor,'payout amount'), fee = minor(payout.provider_fee_minor,'provider fee');
+  if (amount <= 0n) throw new LedgerError('ACCOUNTING_DATA_INVALID','Payout amount must be positive.');
+  const settled = await postEntry(client,{merchantId:payout.merchant_id,sourceType:'PAYOUT_SETTLEMENT',sourceId:payout.id,sourceEventId:`success:${payout.provider_transaction_reference}`,description:`Payout completed ${payout.reference}`,actorId,postings:[
+    {owner:'MERCHANT',merchantId:payout.merchant_id,code:'MERCHANT_PAYOUT_PENDING',name:'Merchant payout pending',direction:'DEBIT',amount,currency:payout.currency},
+    {owner:'PLATFORM',merchantId:null,code:'PROVIDER_CLEARING',name:'Provider clearing',direction:'CREDIT',amount,currency:payout.currency},
+  ]});
+  if (fee > 0n) await postEntry(client,{merchantId:payout.merchant_id,sourceType:'PAYOUT_PROVIDER_FEE',sourceId:payout.id,sourceEventId:`fee:${payout.provider_transaction_reference}`,description:`OneKhusa payout processing cost ${payout.reference}`,actorId,postings:[
+    {owner:'PLATFORM',merchantId:null,code:'PLATFORM_PROVIDER_EXPENSE',name:'Provider processing expense',direction:'DEBIT',amount:fee,currency:payout.currency},
+    {owner:'PLATFORM',merchantId:null,code:'PROVIDER_CLEARING',name:'Provider clearing',direction:'CREDIT',amount:fee,currency:payout.currency},
+  ]});
+  return settled;
+}
+
+export async function releasePayoutReservation(client: pg.PoolClient, payoutId: string, reason: string, actorId: string | null = null) {
+  const reservation = await client.query("SELECT id FROM journal_entries WHERE source_type='PAYOUT_RESERVATION' AND source_id=$1 AND source_event_id='reserved'",[payoutId]);
+  if (!reservation.rowCount) return null;
+  const priorReversal = await client.query('SELECT id FROM journal_entries WHERE reversed_entry_id=$1',[reservation.rows[0].id]);
+  if (priorReversal.rowCount) return priorReversal.rows[0].id as string;
+  return reverseJournalEntry(client,reservation.rows[0].id,reason,actorId,`release:${payoutId}`);
+}
+
+export async function reversePayoutSettlement(client: pg.PoolClient, payout: { id: string; provider_transaction_reference: string }, reason: string, actorId: string | null = null) {
+  const settled = await client.query("SELECT id FROM journal_entries WHERE source_type='PAYOUT_SETTLEMENT' AND source_id=$1 AND source_event_id=$2",[payout.id,`success:${payout.provider_transaction_reference}`]);
+  if (!settled.rowCount) throw new LedgerError('LEDGER_ENTRY_NOT_FOUND','Successful payout settlement is missing.');
+  const reversal = await client.query('SELECT id FROM journal_entries WHERE reversed_entry_id=$1',[settled.rows[0].id]);
+  if (!reversal.rowCount) await reverseJournalEntry(client,settled.rows[0].id,reason,actorId,`reversed:${payout.provider_transaction_reference}`,true);
+  const fee = await client.query("SELECT id FROM journal_entries WHERE source_type='PAYOUT_PROVIDER_FEE' AND source_id=$1 AND source_event_id=$2",[payout.id,`fee:${payout.provider_transaction_reference}`]);
+  if (fee.rowCount) {
+    const feeReversal = await client.query('SELECT id FROM journal_entries WHERE reversed_entry_id=$1',[fee.rows[0].id]);
+    if (!feeReversal.rowCount) await reverseJournalEntry(client,fee.rows[0].id,reason,actorId,`fee-reversed:${payout.provider_transaction_reference}`,true);
+  }
+  return releasePayoutReservation(client,payout.id,reason,actorId);
 }
 
 export async function postSuccessfulPayment(client: pg.PoolClient, payment: PaymentRow, sourceEventId: string) {

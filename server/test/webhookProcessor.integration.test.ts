@@ -180,6 +180,7 @@ suite('transactional webhook processing', () => {
       WORKER_LEASE_SECONDS: 60, GRACEFUL_SHUTDOWN_TIMEOUT_MS: 15000,
       EXTERNAL_DELIVERY_ENABLED: false, SMTP_PORT: 465, SMTP_SECURE: true,
       SMTP_TIMEOUT_MS: 5000, PAYMENT_RECOVERY_ENABLED: false, REAL_PAYOUTS_ENABLED: false,
+      ONEKHUSA_PAYOUTS_ENABLED: false, ONEKHUSA_PAYOUT_BASE_URL: 'https://api.onekhusa.com/sandbox/v1', ONEKHUSA_PAYOUT_CONNECTORS_JSON: '[]',
     };
     const app = await buildApp(config, db, new SandboxPaymentProvider(config.SANDBOX_WEBHOOK_SECRET, 300, 'test'));
     const response = await app.inject({ method: 'GET', url: '/v1/payment-status/GP-TEST-1' });
