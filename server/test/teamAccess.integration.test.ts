@@ -47,7 +47,7 @@ suite('team access database controls', () => {
           !x.startsWith('019_') &&
           !x.startsWith('020_') &&
           !x.startsWith('021_') &&
-          !x.startsWith('025_') && !x.startsWith('026_') && !x.startsWith('027_'),
+          !x.startsWith('025_') && !x.startsWith('026_') && !x.startsWith('027_') && !x.startsWith('028_'),
       )
       .sort())
       await db.query(await readFile(resolve('migrations', name), 'utf8'));
