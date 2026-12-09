@@ -50,7 +50,7 @@ export function CreatePaymentLinkForm() {
         customerReference: values.customerReference || undefined,
         expiresAt: values.expiresAt ? new Date(`${values.expiresAt}T23:59:59.999`).toISOString() : undefined,
         reusable: values.reusable,
-        maxSuccessfulPayments: values.reusable ? (values.maxSuccessfulPayments ?? undefined) : 1,
+        maxSuccessfulPayments: values.reusable ? (values.maxSuccessfulPayments ?? undefined) : undefined,
         redirectUrl: values.redirectUrl || undefined,
       });
       setCreated(link);

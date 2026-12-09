@@ -5,7 +5,7 @@ test.describe('Sign in and dashboard', () => {
     await page.goto('/login');
 
     await page.getByLabel(/email address/i).fill('chikondi.banda@kambazapay.mw');
-    await page.getByLabel(/^password$/i).fill('GiantPay!Demo1');
+    await page.getByRole('textbox', { name: /password/i }).fill('GiantPay!Demo1');
     await page.getByRole('button', { name: /sign in/i }).click();
 
     await expect(page.getByText(/verify it's you/i)).toBeVisible();
@@ -24,14 +24,18 @@ test.describe('Sign in and dashboard', () => {
   test('an unknown role/permission is blocked at the route level, not just hidden from nav', async ({ page }) => {
     await page.goto('/login');
     await page.getByLabel(/email address/i).fill('grace.phiri@kambazapay.mw');
-    await page.getByLabel(/^password$/i).fill('GiantPay!Demo1');
+    await page.getByRole('textbox', { name: /password/i }).fill('GiantPay!Demo1');
     await page.getByRole('button', { name: /sign in/i }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
 
-    // Grace (VIEWER) has no payments.links:manage permission — direct URL
-    // entry to a protected deep link must still be blocked server-side of
-    // the UI decision, not merely absent from navigation.
-    await page.goto('/payment-links/create');
+    // Keep the in-memory MSW session active while entering the protected
+    // route directly in the SPA. A full document reload restarts the test
+    // service worker and loses its intentionally in-memory session fixture.
+    await page.evaluate(() => {
+      window.history.pushState({}, '', '/payment-links/create');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    });
+    await expect(page).toHaveURL(/\/payment-links\/create$/);
     await expect(page.getByText(/don't have access/i)).toBeVisible();
   });
 });

@@ -37,13 +37,13 @@ tags:
   - name: Platform notifications
 paths:
   /staff/auth/login:
-    post: { tags: [Staff authentication], operationId: staffLogin, description: Password verification for an explicitly provisioned exact-domain staff identity. Returns an MFA enrollment or challenge token and never creates a session before MFA., responses: { '200': { description: MFA enrollment or challenge required }, '401': { $ref: '#/components/responses/Error' } } }
+    post: { tags: [Staff authentication], operationId: staffLogin, description: Password verification for an explicitly provisioned exact-domain staff identity. Sends a single-use email MFA code and never creates a session before code verification., responses: { '200': { description: Email MFA challenge required }, '401': { $ref: '#/components/responses/Error' }, '503': { $ref: '#/components/responses/Error' } } }
   /staff/auth/mfa/enrollment:
-    post: { tags: [Staff authentication], operationId: beginStaffMfaEnrollment, description: Starts mandatory TOTP enrollment using a short-lived password-authenticated staff challenge., responses: { '200': { description: One-time authenticator enrollment material }, '401': { $ref: '#/components/responses/Error' } } }
+    post: { tags: [Staff authentication], operationId: beginStaffMfaEnrollment, deprecated: true, description: Staff MFA uses email verification codes; authenticator enrollment is no longer available., responses: { '410': { description: Deprecated endpoint } } }
   /staff/auth/mfa/enrollment/verify:
-    post: { tags: [Staff authentication], operationId: verifyStaffMfaEnrollment, description: Activates TOTP and returns one-time recovery codes. A new login is required afterwards., responses: { '200': { description: MFA enrolled }, '401': { $ref: '#/components/responses/Error' } } }
+    post: { tags: [Staff authentication], operationId: verifyStaffMfaEnrollment, deprecated: true, description: Staff MFA uses email verification codes; authenticator enrollment is no longer available., responses: { '410': { description: Deprecated endpoint } } }
   /staff/auth/mfa/verify:
-    post: { tags: [Staff authentication], operationId: verifyStaffMfaLogin, description: Consumes a context-bound challenge and issues the host-only staff cookie., responses: { '200': { description: Staff session established }, '401': { $ref: '#/components/responses/Error' } } }
+    post: { tags: [Staff authentication], operationId: verifyStaffMfaLogin, description: Consumes a single-use emailed six-digit code from a context-bound challenge and issues the host-only staff cookie., responses: { '200': { description: Staff session established }, '401': { $ref: '#/components/responses/Error' } } }
   /staff/auth/session:
     get: { tags: [Staff authentication], operationId: getStaffSession, security: [{ staffCookieSession: [] }], responses: { '200': { description: Current staff session }, '401': { $ref: '#/components/responses/Error' } } }
   /staff/auth/logout:
@@ -701,6 +701,8 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+  /merchants/onboarding/verification/type:
+    patch: { tags: [Merchant onboarding], operationId: selectMerchantVerificationType, security: [{ cookieSession: [] }], description: Select KYC or KYB before uploading evidence. Locked after evidence upload and does not change merchant activation or payment permissions., requestBody: { required: true, content: { application/json: { schema: { type: object, required: [verificationType], properties: { verificationType: { type: string, enum: [KYC, KYB] } } } } } }, responses: { '200': { description: Verification type selected }, '409': { $ref: '#/components/responses/Error' } } }
   /merchants/onboarding/submit:
     post:
       tags: [Merchants]
@@ -731,6 +733,7 @@ paths:
   /merchants/onboarding/questionnaire:
     put: { tags: [Merchant onboarding], operationId: answerComplianceQuestionnaire, security: [{ cookieSession: [] }], description: Records versioned merchant declarations; answers are not externally verified screening results., responses: { '200': { description: Questionnaire saved }, '400': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } } }
   /merchants/onboarding/evidence:
+    get: { tags: [Merchant onboarding], operationId: listOnboardingEvidence, security: [{ cookieSession: [] }], responses: { '200': { description: Tenant-scoped evidence metadata; private storage references are omitted }, '403': { $ref: '#/components/responses/Error' } } }
     post:
       tags: [Merchant onboarding]
       operationId: registerOnboardingEvidenceMetadata
@@ -748,7 +751,7 @@ paths:
       operationId: uploadOnboardingEvidence
       security: [{ cookieSession: [] }]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
-      description: Secure-binary-mode endpoint. Accepts one bounded PDF, JPEG, or PNG into private quarantine. The authenticated actor and merchant own the record; evidence is usable only after an actual scanner records CLEAN. Returns 503 when private storage or a real scanner is unavailable and never downgrades to metadata-only behavior. Magic-byte validation is preliminary and is not document verification.
+      description: Secure-binary-mode endpoint. Accepts one bounded PDF, JPEG, or PNG into private quarantine. The authenticated actor and merchant own the record; only a clean scan enters PENDING_REVIEW. Returns 503 when private storage or a real scanner is unavailable and never downgrades to metadata-only behavior. Magic-byte validation is preliminary and is not document verification.
       requestBody:
         required: true
         content:
@@ -768,6 +771,7 @@ paths:
         '415': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
   /merchants/onboarding/evidence/{id}:
+    get: { tags: [Merchant onboarding], operationId: getOnboardingEvidence, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }], responses: { '200': { description: Tenant-scoped metadata only }, '404': { $ref: '#/components/responses/Error' } } }
     delete: { tags: [Merchant onboarding], operationId: removeOnboardingEvidence, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }], responses: { '204': { description: Replaceable draft evidence removed }, '404': { $ref: '#/components/responses/Error' } } }
   /merchants/onboarding/evidence/{id}/download:
     get:
@@ -789,12 +793,16 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /merchants/onboarding/verification/status:
+    get: { tags: [Merchant onboarding], operationId: getMerchantVerificationStatus, security: [{ cookieSession: [] }], responses: { '200': { description: Tenant-scoped KYC/KYB state and required document review results }, '404': { $ref: '#/components/responses/Error' } } }
   /merchants/onboarding/information-response:
     post: { tags: [Merchant onboarding], operationId: respondToComplianceInformationRequest, security: [{ cookieSession: [] }], description: Responds to a merchant-visible open information request returned in the onboarding snapshot., responses: { '200': { description: Merchant response recorded }, '404': { $ref: '#/components/responses/Error' } } }
   /merchants/onboarding/resubmit:
     post: { tags: [Merchant onboarding], operationId: resubmitOnboarding, security: [{ cookieSession: [] }], responses: { '200': { description: Application resubmitted }, '409': { $ref: '#/components/responses/Error' }, '422': { $ref: '#/components/responses/Error' } } }
   /merchants/onboarding/history:
     get: { tags: [Merchant onboarding], operationId: getOnboardingHistory, security: [{ cookieSession: [] }], responses: { '200': { description: Append-only status-transition history } } }
+  /merchants/onboarding/verification/history:
+    get: { tags: [Merchant onboarding], operationId: getMerchantVerificationHistory, security: [{ cookieSession: [] }], responses: { '200': { description: Tenant-scoped append-only document review history } } }
   /compliance/applications:
     get: { tags: [Compliance review], operationId: listComplianceApplications, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }], responses: { '200': { description: Bounded submitted-application list }, '403': { $ref: '#/components/responses/Error' } } }
   /compliance/applications/{id}:
@@ -813,6 +821,22 @@ paths:
     post: { tags: [Compliance review], operationId: suspendComplianceApplication, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/IdempotencyKey' }], responses: { '200': { description: Previously approved sandbox application suspended }, '409': { $ref: '#/components/responses/Error' } } }
   /compliance/applications/{id}/decisions:
     get: { tags: [Compliance review], operationId: listComplianceDecisions, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }], responses: { '200': { description: Append-only decision history }, '404': { $ref: '#/components/responses/Error' } } }
+  /compliance/applications/{id}/evidence:
+    get: { tags: [Compliance review], operationId: listComplianceEvidence, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }], responses: { '200': { description: Application-scoped evidence metadata }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } } }
+  /compliance/applications/{id}/evidence/{evidenceId}:
+    get: { tags: [Compliance review], operationId: getComplianceEvidence, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }, { name: evidenceId, in: path, required: true, schema: { type: string } }], responses: { '200': { description: Evidence metadata }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } } }
+  /compliance/applications/{id}/evidence/{evidenceId}/download:
+    get: { tags: [Compliance review], operationId: downloadComplianceEvidence, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }, { name: evidenceId, in: path, required: true, schema: { type: string } }], description: "Requires authenticated staff MFA and compliance:read permission; serves clean private evidence through the API with safe attachment headers.", responses: { '200': { description: Private evidence attachment }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } } }
+  /compliance/applications/{id}/evidence/{evidenceId}/history:
+    get: { tags: [Compliance review], operationId: listComplianceEvidenceReviewHistory, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }, { name: evidenceId, in: path, required: true, schema: { type: string } }], responses: { '200': { description: Append-only evidence review history }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } } }
+  /compliance/applications/{id}/evidence/{evidenceId}/review:
+    post: { tags: [Compliance review], operationId: beginEvidenceReview, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }, { name: evidenceId, in: path, required: true, schema: { type: string } }], description: "Starts review only for clean evidence in PENDING_REVIEW; requires staff MFA and compliance:review.", responses: { '200': { description: Review initiated and audited }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } } }
+  /compliance/applications/{id}/evidence/{evidenceId}/approve:
+    post: { tags: [Compliance review], operationId: approveEvidence, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }, { name: evidenceId, in: path, required: true, schema: { type: string } }], description: "Requires staff MFA, compliance:approve permission, clean scan, initiated review, a reason, and a different approver.", requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 10, maxLength: 1000 } } } } } }, responses: { '200': { description: Evidence approved only; merchant activation and payment permissions are unchanged }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } } }
+  /compliance/applications/{id}/evidence/{evidenceId}/reject:
+    post: { tags: [Compliance review], operationId: rejectEvidence, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }, { name: evidenceId, in: path, required: true, schema: { type: string } }], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 10, maxLength: 1000 } } } } } }, responses: { '200': { description: Evidence rejected with reason }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } } }
+  /compliance/applications/{id}/evidence/{evidenceId}/request-reupload:
+    post: { tags: [Compliance review], operationId: requestEvidenceReupload, security: [{ cookieSession: [] }], parameters: [{ $ref: '#/components/parameters/Id' }, { name: evidenceId, in: path, required: true, schema: { type: string } }], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 10, maxLength: 1000 } } } } } }, responses: { '200': { description: Re-upload requested with reason }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } } }
   /payments:
     get:
       tags: [Payments]
@@ -876,7 +900,7 @@ paths:
         content:
           { application/json: { schema: { $ref: '#/components/schemas/CreatePaymentLink' } } }
       responses:
-        '201': { description: Created payment link }
+        '201': { description: 'Created payment link. Same merchant, operation, key and payload replays this result; changed payload returns 409. Idempotency records are retained with the existing idempotency table and are not automatically expired.' }
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
   /payment-links/{id}:
@@ -886,7 +910,8 @@ paths:
       operationId: getPaymentLink
       parameters: [{ $ref: '#/components/parameters/Id' }]
       responses:
-        '200': { description: Payment link }
+        '200': { description: 'Payment link with effective status ACTIVE, PENDING, PAID, EXPIRED or DISABLED, derived from persisted link/payment state.' }
+        '404': { $ref: '#/components/responses/Error' }
     patch:
       tags: [Payment links]
       security: [{ cookieSession: [] }]
@@ -894,10 +919,24 @@ paths:
       parameters: [{ $ref: '#/components/parameters/Id' }]
       responses:
         '200': { description: Disabled payment link }
+        '404': { $ref: '#/components/responses/Error' }
+  /payment-links/{id}/payments:
+    get:
+      tags: [Payment links]
+      security: [{ cookieSession: [] }]
+      operationId: listPaymentLinkPayments
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+      responses:
+        '200': { description: 'Merchant-scoped payment and attempt history; contains persisted payment/attempt status and timestamps, without provider identifiers or customer data.' }
+        '404': { $ref: '#/components/responses/Error' }
   /checkout/{token}:
     get:
       tags: [Checkout]
       operationId: getCheckout
+      description: Public checkout status is READY, PENDING, PAID, EXPIRED or DISABLED. Only READY may be submitted.
       parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
       responses:
         '200': { description: Public checkout session }
@@ -1639,19 +1678,20 @@ components:
         }
     CreatePaymentLink:
       type: object
+      additionalProperties: false
       required: [name, mode, currency, reusable]
       properties:
         {
-          name: { type: string },
+          name: { type: string, minLength: 1, maxLength: 120 },
           mode: { enum: [FIXED, CUSTOMER_ENTERED] },
-          amountMinor: { type: integer, minimum: 1 },
-          currency: { type: string },
-          description: { type: string },
-          customerReference: { type: string },
-          expiresAt: { type: string, format: date-time },
+          amountMinor: { type: integer, minimum: 1, maximum: 9007199254740991, description: Required for FIXED mode; integer minor units. },
+          currency: { type: string, pattern: '^[A-Z]{3}$', description: 'Non-sandbox providers currently support MWK only.' },
+          description: { type: string, maxLength: 500 },
+          customerReference: { type: string, maxLength: 100 },
+          expiresAt: { type: string, format: date-time, description: Must be in the future. },
           reusable: { type: boolean },
-          maxSuccessfulPayments: { type: integer, minimum: 1 },
-          redirectUrl: { type: string, format: uri },
+          maxSuccessfulPayments: { type: integer, minimum: 1, maximum: 2147483647, description: Only valid for reusable links; omitted means no configured success cap. },
+          redirectUrl: { type: string, format: uri, maxLength: 2048, pattern: '^https://', description: 'HTTPS only; URL credentials and fragments are rejected.' },
         }
     CheckoutSubmit:
       type: object

@@ -16,6 +16,7 @@ const suite = databaseUrl ? describe : describe.skip;
 const schema = `webhook_test_${randomUUID().replaceAll('-', '')}`;
 let admin: pg.Pool;
 let db: pg.Pool;
+let auditCutoff: Date;
 
 const baseEvent: ProviderWebhookEvent = {
   eventId: 'provider-event-1',
@@ -46,8 +47,9 @@ suite('transactional webhook processing', () => {
   });
 
   beforeEach(async () => {
-    await db.query('TRUNCATE outbox_events,journal_postings,journal_entries,ledger_accounts,webhook_receipts,payment_attempts,payment_events,audit_events,payments,users,merchants CASCADE');
-    await db.query(`INSERT INTO merchants(id,name) VALUES('m1','Test Merchant')`);
+    await db.query('TRUNCATE outbox_events,journal_postings,journal_entries,ledger_accounts,webhook_receipts,payment_attempts,payment_events,payments CASCADE');
+    auditCutoff=(await db.query('SELECT clock_timestamp() AS cutoff')).rows[0].cutoff;
+    await db.query(`INSERT INTO merchants(id,name) VALUES('m1','Test Merchant') ON CONFLICT (id) DO NOTHING`);
     await db.query(`INSERT INTO payments(id,merchant_id,reference,status,channel,provider_name,gross_minor,currency,customer,provider_submitted_at)
       VALUES('p1','m1','GP-TEST-1','PROCESSING','MOBILE_MONEY','sandbox',1000,'MWK','{}',now())`);
     await db.query(`INSERT INTO payment_attempts(id,payment_id,provider,provider_payment_id,status)
@@ -58,7 +60,7 @@ suite('transactional webhook processing', () => {
     expect(await processPaymentWebhook(db, 'sandbox', baseEvent, raw(baseEvent))).toMatchObject({ outcome: 'PROCESSED', paymentStatus: 'SUCCEEDED' });
     expect((await db.query(`SELECT status FROM payments WHERE id='p1'`)).rows[0].status).toBe('SUCCEEDED');
     expect(Number((await db.query(`SELECT count(*) FROM payment_events WHERE payment_id='p1'`)).rows[0].count)).toBe(2);
-    expect(Number((await db.query(`SELECT count(*) FROM audit_events WHERE resource_id='p1'`)).rows[0].count)).toBe(1);
+    expect(Number((await db.query(`SELECT count(*) FROM audit_events WHERE resource_id='p1' AND occurred_at >= $1`,[auditCutoff])).rows[0].count)).toBe(1);
     expect((await db.query(`SELECT status FROM payment_attempts WHERE id='pa1'`)).rows[0].status).toBe('SUCCEEDED');
     expect(Number((await db.query(`SELECT count(*) FROM journal_entries WHERE source_id='p1'`)).rows[0].count)).toBe(1);
     expect(Number((await db.query(`SELECT count(*) FROM outbox_events WHERE aggregate_id='p1'`)).rows[0].count)).toBe(1);

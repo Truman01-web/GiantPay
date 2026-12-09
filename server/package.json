@@ -16,6 +16,7 @@
     "start:api": "node dist/launch.js api",
     "start:worker": "node dist/launch.js worker",
     "db:migrate:release": "node dist/migrate.js",
+    "evidence:keys": "node dist/evidence/rotateKeys.js",
     "release:metadata": "node scripts/generate-release-metadata.mjs",
     "release:verify": "node scripts/verify-release.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",

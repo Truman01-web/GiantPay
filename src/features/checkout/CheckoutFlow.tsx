@@ -71,6 +71,23 @@ export function CheckoutFlow() {
     );
   }
 
+  if (session.status !== 'READY') {
+    const state = session.status === 'PENDING'
+      ? { title: 'Payment is being confirmed', message: 'A payment attempt for this link is still being confirmed. Check again shortly or ask the merchant for help.' }
+      : session.status === 'PAID'
+        ? { title: 'This payment link has been paid', message: 'This link has reached its successful payment limit.' }
+        : { title: 'This payment link is unavailable', message: 'Ask the merchant for an active payment link.' };
+    return (
+      <Card>
+        <CardContent className="text-center">
+          <AlertCircle className="mx-auto h-10 w-10 text-[var(--color-neutral-400)]" aria-hidden="true" />
+          <h1 className="mt-3 text-[length:var(--text-h3)] font-semibold text-[var(--color-navy-900)]">{state.title}</h1>
+          <p className="mt-1 text-[length:var(--text-body)] text-[var(--color-neutral-600)]">{state.message}</p>
+        </CardContent>
+      </Card>
+    );
+  }
+
   if (isRedirecting) {
     return <FullPageLoader label="Redirecting to secure payment page…" />;
   }
