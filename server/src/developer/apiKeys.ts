@@ -20,7 +20,7 @@ export async function verifyApiKey(db: Db, plaintext: string, pepper: string) {
   if (!match) return null;
   const result = await db.query(`SELECT k.*,m.name merchant_name,m.environment,u.email creator_email
     FROM api_keys k JOIN merchants m ON m.id=k.merchant_id JOIN users u ON u.id=k.created_by AND u.merchant_id=k.merchant_id
-    WHERE k.public_id=$1 AND u.status='ACTIVE' AND u.email_verified_at IS NOT NULL`, [match[1]]);
+    WHERE k.public_id=$1 AND u.status='ACTIVE'`, [match[1]]);
   const row = result.rows[0];
   const calculated = Buffer.from(apiKeyVerifier(plaintext, pepper), 'hex');
   const stored = Buffer.from(row?.verifier ?? '0'.repeat(64), 'hex');

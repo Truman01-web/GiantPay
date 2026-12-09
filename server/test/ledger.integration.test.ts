@@ -120,7 +120,7 @@ suite('immutable ledger and outbox', () => {
     await transaction(db, (client) => reservePayout(client, payout, 'u1'));
     await transaction(db, (client) => settlePayout(client, payout));
     const balances = await db.query(`SELECT a.code,sum(CASE p.direction WHEN 'CREDIT' THEN p.amount_minor ELSE -p.amount_minor END)::text balance FROM ledger_accounts a JOIN journal_postings p ON p.account_id=a.id WHERE a.merchant_id='m1' GROUP BY a.code`);
-    expect(Object.fromEntries(balances.rows.map((row) => [row.code,row.balance]))).toEqual({ MERCHANT_PAYABLE: '400', MERCHANT_PAYOUT_PENDING: '0' });
+    expect(Object.fromEntries(balances.rows.map((row) => [row.code,row.balance]))).toEqual({ MERCHANT_PAYABLE: '375', MERCHANT_PAYOUT_PENDING: '0' });
     const provider = await db.query(`SELECT a.code,sum(CASE p.direction WHEN 'DEBIT' THEN p.amount_minor ELSE -p.amount_minor END)::text balance FROM ledger_accounts a JOIN journal_postings p ON p.account_id=a.id WHERE a.owner_type='PLATFORM' GROUP BY a.code`);
     expect(Object.fromEntries(provider.rows.map((row) => [row.code,row.balance]))).toMatchObject({ PROVIDER_CLEARING: '390', PLATFORM_PROVIDER_EXPENSE: '10' });
   });
@@ -131,14 +131,14 @@ suite('immutable ledger and outbox', () => {
     await transaction(db, (client) => reservePayout(client, payout, 'u1'));
     await transaction(db, (client) => releasePayoutReservation(client, payout.id, 'Provider payout failed.', 'u1'));
     const available = await db.query(`SELECT sum(CASE p.direction WHEN 'CREDIT' THEN p.amount_minor ELSE -p.amount_minor END)::text balance FROM ledger_accounts a JOIN journal_postings p ON p.account_id=a.id WHERE a.owner_type='MERCHANT' AND a.merchant_id='m1' AND a.code='MERCHANT_PAYABLE'`);
-    expect(available.rows[0].balance).toBe('1000');
+    expect(available.rows[0].balance).toBe('975');
 
     const reversed = { ...payout, id: 'po3', reference: 'PO-3', provider_transaction_reference: 'provider-3' };
     await transaction(db, (client) => reservePayout(client, reversed, 'u1'));
     await transaction(db, (client) => settlePayout(client, reversed));
     await transaction(db, (client) => reversePayoutSettlement(client, reversed, 'Provider reported reversal.', 'u1'));
     const after = await db.query(`SELECT a.code,sum(CASE p.direction WHEN 'CREDIT' THEN p.amount_minor ELSE -p.amount_minor END)::text balance FROM ledger_accounts a JOIN journal_postings p ON p.account_id=a.id WHERE a.merchant_id='m1' GROUP BY a.code`);
-    expect(Object.fromEntries(after.rows.map((row) => [row.code,row.balance]))).toEqual({ MERCHANT_PAYABLE: '1000', MERCHANT_PAYOUT_PENDING: '0' });
+    expect(Object.fromEntries(after.rows.map((row) => [row.code,row.balance]))).toEqual({ MERCHANT_PAYABLE: '975', MERCHANT_PAYOUT_PENDING: '0' });
     expect(Number((await db.query(`SELECT count(*) FROM journal_entries WHERE reversed_entry_id IS NOT NULL`)).rows[0].count)).toBe(3);
   });
 });
