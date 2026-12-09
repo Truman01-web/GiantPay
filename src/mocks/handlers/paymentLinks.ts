@@ -66,6 +66,7 @@ export const paymentLinksHandlers = [
       reusable: body.reusable,
       maxSuccessfulPayments: body.maxSuccessfulPayments ?? null,
       successfulPaymentsCount: 0,
+      pendingPaymentsCount: 0,
       redirectUrl: body.redirectUrl ?? null,
       expiresAt: body.expiresAt ?? null,
       createdAt: new Date().toISOString(),

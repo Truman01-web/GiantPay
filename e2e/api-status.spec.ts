@@ -2,8 +2,19 @@ import { expect, test } from '@playwright/test';
 import { createServer } from 'node:http';
 
 test('footer, keyboard refresh, announcements and responsive layout', async ({ page }) => {
-  await page.route('http://127.0.0.1:4499/v1/health/**', async (route) => {
-    await route.fulfill({ headers: { 'access-control-allow-origin': 'http://127.0.0.1:4178', 'content-type': 'application/json' }, body: JSON.stringify({ status: route.request().url().endsWith('/live') ? 'alive' : 'ready' }) });
+  await page.route('**/v1/auth/session', async (route) => {
+    const origin = route.request().headers().origin ?? '*';
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true', 'content-type': 'application/json' },
+      body: JSON.stringify({ session: null }),
+    });
+  });
+  await page.route('**/v1/health/**', async (route) => {
+    const origin = route.request().headers().origin ?? '*';
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ status: route.request().url().endsWith('/live') ? 'alive' : 'ready' }),
+    });
   });
   await page.goto('/');
   const footerLink = page.getByRole('contentinfo').getByRole('link', { name: /API Status/ });
@@ -29,13 +40,23 @@ test('footer, keyboard refresh, announcements and responsive layout', async ({ p
 test('CORS and network failures cannot establish an outage; refresh recovers', async ({ page }) => {
   let mode: 'cors' | 'network' | 'healthy' = 'cors';
   const server = createServer((request, response) => {
-    if (mode === 'network') { request.socket.destroy(); return; }
-    if (mode === 'healthy') response.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:4178');
+    if (request.url === '/v1/auth/session') {
+      response.setHeader('Access-Control-Allow-Origin', request.headers.origin ?? '*');
+      response.setHeader('Access-Control-Allow-Credentials', 'true');
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ session: null }));
+      return;
+    }
+    if (mode === 'network') {
+      request.socket.destroy();
+      return;
+    }
+    if (mode === 'healthy') response.setHeader('Access-Control-Allow-Origin', request.headers.origin ?? '*');
     response.setHeader('Content-Type', 'application/json');
     response.statusCode = mode === 'cors' ? 503 : 200;
     response.end(JSON.stringify({ status: mode === 'cors' ? 'unavailable' : request.url?.endsWith('/live') ? 'alive' : 'ready' }));
   });
-  await new Promise<void>((resolve) => server.listen(4499, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => server.listen(4219, '127.0.0.1', resolve));
   try {
     await page.goto('/status');
     await expect(page.getByText(/Last check:/)).toBeVisible();

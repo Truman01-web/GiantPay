@@ -37,4 +37,11 @@ describe('createPaymentLinkSchema', () => {
     const result = createPaymentLinkSchema.safeParse({ ...base, mode: 'FIXED', amountMinor: 1000, redirectUrl: 'not-a-url' });
     expect(result.success).toBe(false);
   });
+
+  it('rejects unsafe redirect destinations and overlarge capacity limits', () => {
+    for (const redirectUrl of ['javascript:alert(1)', 'http://merchant.example.test/return', 'https://user:pass@example.test/return', 'https://example.test/return#fragment']) {
+      expect(createPaymentLinkSchema.safeParse({ ...base, mode: 'FIXED', amountMinor: 1000, redirectUrl }).success).toBe(false);
+    }
+    expect(createPaymentLinkSchema.safeParse({ ...base, mode: 'FIXED', amountMinor: 1000, reusable: true, maxSuccessfulPayments: 2_147_483_648 }).success).toBe(false);
+  });
 });

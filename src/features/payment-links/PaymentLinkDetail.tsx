@@ -55,7 +55,7 @@ export function PaymentLinkDetail() {
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge status={link.status} />
-            {canManage && link.status === 'ACTIVE' && (
+            {canManage && ['ACTIVE', 'PENDING'].includes(link.status) && (
               <Button variant="destructive" size="sm" onClick={() => setConfirmDisable(true)}>
                 <Ban className="h-4 w-4" aria-hidden="true" />
                 Disable link

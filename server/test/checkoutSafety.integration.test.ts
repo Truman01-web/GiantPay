@@ -41,9 +41,8 @@ suite('hosted and QR checkout with real transactional storage', () => {
   });
   afterAll(async () => { await app?.close(); await db?.end(); await admin?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); await admin?.end(); });
   beforeEach(async () => {
-    await db.query('TRUNCATE merchants CASCADE');
-    await db.query('TRUNCATE idempotency_keys,webhook_receipts,outbox_events CASCADE');
-    await db.query(`INSERT INTO merchants(id,name) VALUES('merchant','Synthetic Merchant'); INSERT INTO users(id,merchant_id,name,email,password_hash,role) VALUES('owner','merchant','Owner','owner@example.test','synthetic','OWNER'); INSERT INTO scan_to_pay_codes(id,merchant_id,created_by,label,mode,amount_minor,token) VALUES('qr','merchant','owner','Counter','FIXED',10000,'qr-token'); INSERT INTO payment_links(id,merchant_id,token,name,mode,amount_minor,currency,reusable) VALUES('link','merchant','link-token','Invoice','FIXED',10000,'MWK',true)`);
+    await db.query('TRUNCATE idempotency_keys,webhook_receipts,outbox_events,payment_attempts,payment_events,payments,journal_postings,journal_entries,ledger_accounts,scan_to_pay_codes,payment_links CASCADE');
+    await db.query(`INSERT INTO merchants(id,name) VALUES('merchant','Synthetic Merchant') ON CONFLICT (id) DO NOTHING; INSERT INTO users(id,merchant_id,name,email,password_hash,role) VALUES('owner','merchant','Owner','owner@example.test','synthetic','OWNER') ON CONFLICT (id) DO NOTHING; INSERT INTO scan_to_pay_codes(id,merchant_id,created_by,label,mode,amount_minor,token) VALUES('qr','merchant','owner','Counter','FIXED',10000,'qr-token'); INSERT INTO payment_links(id,merchant_id,token,name,mode,amount_minor,currency,reusable) VALUES('link','merchant','link-token','Invoice','FIXED',10000,'MWK',true)`);
     initiateCheckout.mockReset().mockResolvedValue({ status: 'success', message: '', data: { link: 'https://checkout.flutterwave.com/synthetic' } });
     verifyTransaction.mockReset();
   });

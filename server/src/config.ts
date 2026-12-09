@@ -15,6 +15,12 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DEPLOYMENT_ENVIRONMENT: z.enum(['local', 'sandbox', 'production']).default('local'),
   ONBOARDING_EVIDENCE_MODE: z.enum(['secure_binary', 'sandbox_metadata']).default('secure_binary'),
+  EVIDENCE_STORAGE_ROOT: optionalText,
+  EVIDENCE_ENCRYPTION_KEY: optionalSecret,
+  EVIDENCE_ENCRYPTION_KEY_ID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/).default('v1'),
+  EVIDENCE_DECRYPTION_KEYS: optionalSecret,
+  MALWARE_SCANNER_URL: optionalText,
+  MALWARE_SCANNER_TOKEN: optionalSecret,
   HOST: z.string().default('127.0.0.1'),
   PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z.string().min(1),
@@ -92,9 +98,10 @@ const schema = z.object({
   REAL_PAYOUTS_ENABLED: z.literal('false').default('false').transform(()=>false),
 });
 
-export type Config = Omit<z.output<typeof schema>, 'DEPLOYMENT_ENVIRONMENT' | 'ONBOARDING_EVIDENCE_MODE'> & {
+export type Config = Omit<z.output<typeof schema>, 'DEPLOYMENT_ENVIRONMENT' | 'ONBOARDING_EVIDENCE_MODE' | 'EVIDENCE_ENCRYPTION_KEY_ID'> & {
   DEPLOYMENT_ENVIRONMENT?: 'local' | 'sandbox' | 'production';
   ONBOARDING_EVIDENCE_MODE?: 'secure_binary' | 'sandbox_metadata';
+  EVIDENCE_ENCRYPTION_KEY_ID?: string;
 };
 
 const mountedSecrets = [
@@ -103,6 +110,7 @@ const mountedSecrets = [
   'FLW_SECRET_KEY', 'FLW_PUBLIC_KEY', 'FLW_SECRET_HASH',
   'ONEKHUSA_API_KEY', 'ONEKHUSA_API_SECRET',
   'ONEKHUSA_WEBHOOK_SECRET_SUCCESS', 'ONEKHUSA_WEBHOOK_SECRET_FAILED', 'ONEKHUSA_WEBHOOK_SECRET_REVERSED',
+  'EVIDENCE_ENCRYPTION_KEY', 'EVIDENCE_DECRYPTION_KEYS', 'MALWARE_SCANNER_TOKEN',
 ] as const;
 
 export function resolveMountedSecrets(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

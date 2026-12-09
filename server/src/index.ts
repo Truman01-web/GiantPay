@@ -9,13 +9,15 @@ import { workerAllowed } from './operations/controls.js';
 import { GracefulLifecycle,ShutdownCoordinator } from './operations/lifecycle.js';
 import { createRegistrationOtpDelivery, createSmtpSender } from './smtpRegistrationOtp.js';
 import { SmtpPasswordResetEmailPublisher } from './passwordResetEmail.js';
+import { createConfiguredEvidenceRuntime } from './evidence/runtime.js';
 
 // Configuration is reloaded whenever the development watcher restarts.
 const config = loadConfig();
 const db = createDb(config.DATABASE_URL);
 const rateLimits=config.REDIS_URL?await RedisRateLimitStore.connect(config.REDIS_URL):undefined;
 let workerState=!config.OUTBOX_WORKER_ENABLED;
-const app = await buildApp(config, db, undefined,()=>workerState,rateLimits,createRegistrationOtpDelivery(config));
+const evidenceRuntime=await createConfiguredEvidenceRuntime(config);
+const app = await buildApp(config, db, undefined,()=>workerState,rateLimits,createRegistrationOtpDelivery(config),evidenceRuntime);
 const webhookPublisher=new MerchantWebhookPublisher(db,config.WEBHOOK_MAX_ATTEMPTS),notificationPublisher=new NotificationOutboxPublisher(db);
 const passwordResetPublisher=new SmtpPasswordResetEmailPublisher(db,config,createSmtpSender(config));
 const outbox = config.OUTBOX_WORKER_ENABLED ? new OutboxWorker(db, {publish:async message=>{await webhookPublisher.publish(message);if(await workerAllowed(db,'NOTIFICATION_PROCESSING_PAUSED'))await notificationPublisher.publish(message);await passwordResetPublisher.publish(message);}}, config.OUTBOX_POLL_MS,()=>workerAllowed(db,'OUTBOX_PROCESSING_PAUSED')) : null;

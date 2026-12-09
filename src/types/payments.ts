@@ -79,10 +79,11 @@ export interface PaymentLink {
   amount: Money | null;
   description: string | null;
   customerReference: string | null;
-  status: 'ACTIVE' | 'DISABLED' | 'EXPIRED';
+  status: 'ACTIVE' | 'PENDING' | 'PAID' | 'DISABLED' | 'EXPIRED';
   reusable: boolean;
   maxSuccessfulPayments: number | null;
   successfulPaymentsCount: number;
+  pendingPaymentsCount: number;
   redirectUrl: string | null;
   expiresAt: string | null;
   createdAt: string;
@@ -134,6 +135,6 @@ export interface CheckoutSession {
   amount: Money;
   availableChannels: PaymentChannel[];
   requiredCustomerFields: Array<'name' | 'email' | 'phone'>;
-  status: CheckoutStatus;
+  status: 'READY' | 'PENDING' | 'PAID' | 'DISABLED' | 'EXPIRED';
   expiresAt: string;
 }

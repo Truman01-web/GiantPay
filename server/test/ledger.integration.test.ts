@@ -34,8 +34,8 @@ suite('immutable ledger and outbox', () => {
   });
 
   beforeEach(async () => {
-    await db.query('TRUNCATE outbox_events,journal_postings,journal_entries,ledger_accounts,payments,users,merchants CASCADE');
-    await db.query(`INSERT INTO merchants(id,name) VALUES('m1','Merchant One'),('m2','Merchant Two')`);
+    await db.query('TRUNCATE outbox_events,journal_postings,journal_entries,ledger_accounts,payments CASCADE');
+    await db.query(`INSERT INTO merchants(id,name) VALUES('m1','Merchant One'),('m2','Merchant Two') ON CONFLICT (id) DO NOTHING`);
   });
 
   it('posts a balanced payment journal using authoritative integer amounts', async () => {

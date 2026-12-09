@@ -1,11 +1,12 @@
 import { initiateCheckout } from './payments/initiateCheckout.js';
+import { paymentLinkEffectiveStatus, paymentLinkPublicStatus } from './payments/paymentLinkStatus.js';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import argon2 from 'argon2';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { z, ZodError } from 'zod';
 import type { Db } from './db.js';
@@ -142,10 +143,11 @@ function link(row: any, origin: string) {
     amount: row.amount_minor == null ? null : money(row.amount_minor, row.currency),
     description: row.description,
     customerReference: row.customer_reference,
-    status: row.status,
+    status: paymentLinkEffectiveStatus(row),
     reusable: row.reusable,
     maxSuccessfulPayments: row.max_successful_payments,
     successfulPaymentsCount: row.successful_payments_count,
+    pendingPaymentsCount: Number(row.pending_payment_count ?? 0),
     redirectUrl: row.redirect_url,
     expiresAt: row.expires_at,
     createdAt: row.created_at,
@@ -1215,16 +1217,16 @@ export async function buildApp(
 
   const createLinkSchema = z
     .object({
-      name: z.string().min(1),
+      name: z.string().trim().min(1).max(120),
       mode: z.enum(['FIXED', 'CUSTOMER_ENTERED']),
-      amountMinor: z.number().int().positive().optional(),
+      amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       currency: z.string().regex(/^[A-Z]{3}$/),
-      description: z.string().optional(),
-      customerReference: z.string().optional(),
+      description: z.string().trim().max(500).optional(),
+      customerReference: z.string().trim().max(100).optional(),
       expiresAt: z.iso.datetime().optional(),
       reusable: z.boolean(),
-      maxSuccessfulPayments: z.number().int().positive().optional(),
-      redirectUrl: z.url().optional(),
+      maxSuccessfulPayments: z.number().int().positive().max(2_147_483_647).optional(),
+      redirectUrl: z.url().max(2048).optional(),
     })
     .superRefine((v, c) => {
       if (v.mode === 'CUSTOMER_ENTERED')
@@ -1235,22 +1237,63 @@ export async function buildApp(
         });
       if (v.mode === 'FIXED' && !v.amountMinor)
         c.addIssue({ code: 'custom', message: 'Amount is required.', path: ['amountMinor'] });
+      if (v.amountMinor != null && !Number.isSafeInteger(v.amountMinor))
+        c.addIssue({ code: 'custom', message: 'Amount must be a safe integer.', path: ['amountMinor'] });
+      if (!v.reusable && v.maxSuccessfulPayments != null)
+        c.addIssue({ code: 'custom', message: 'A successful-payment limit is only valid for reusable links.', path: ['maxSuccessfulPayments'] });
+      if (v.expiresAt && new Date(v.expiresAt).getTime() <= Date.now())
+        c.addIssue({ code: 'custom', message: 'Expiry must be in the future.', path: ['expiresAt'] });
+      if (v.redirectUrl) {
+        const redirect = new URL(v.redirectUrl);
+        if (redirect.protocol !== 'https:' || redirect.username || redirect.password || redirect.hash)
+          c.addIssue({ code: 'custom', message: 'Redirect URL must be an HTTPS URL without credentials or a fragment.', path: ['redirectUrl'] });
+      }
     });
+  const linkWithReservations = `SELECT l.*,
+    (SELECT count(*) FROM payments p WHERE p.payment_link_id=l.id
+      AND p.merchant_id=l.merchant_id
+      AND p.status IN ('PROCESSING','PENDING','SUCCEEDED','REFUND_PENDING','PARTIALLY_REFUNDED','REFUNDED')) AS reserved_payment_count,
+    (SELECT count(*) FROM payments p WHERE p.payment_link_id=l.id AND p.merchant_id=l.merchant_id AND p.status IN ('PROCESSING','PENDING')) AS pending_payment_count
+    FROM payment_links l`;
+  const linkFingerprint = (body: z.infer<typeof createLinkSchema>) => createHash('sha256').update(JSON.stringify({
+    name: body.name,
+    mode: body.mode,
+    amountMinor: body.amountMinor ?? null,
+    currency: body.currency,
+    description: body.description ?? null,
+    customerReference: body.customerReference ?? null,
+    expiresAt: body.expiresAt ? new Date(body.expiresAt).toISOString() : null,
+    reusable: body.reusable,
+    maxSuccessfulPayments: body.maxSuccessfulPayments ?? null,
+    redirectUrl: body.redirectUrl ?? null,
+  })).digest('hex');
+  const storedLinkFingerprint = (row: any) => linkFingerprint({
+    name: row.name,
+    mode: row.mode,
+    amountMinor: row.amount_minor == null ? undefined : Number(row.amount_minor),
+    currency: String(row.currency).trim(),
+    description: row.description ?? undefined,
+    customerReference: row.customer_reference ?? undefined,
+    expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : undefined,
+    reusable: row.reusable,
+    maxSuccessfulPayments: row.max_successful_payments == null ? undefined : Number(row.max_successful_payments),
+    redirectUrl: row.redirect_url ?? undefined,
+  });
   app.get(
     '/v1/payment-links',
     { preHandler: [auth, requirePermission('payments.links:manage')] },
     async (request) => {
       const q = pageSchema.extend({ search: z.string().optional() }).parse(request.query);
       const values: any[] = [request.actor!.merchantId];
-      let clause = 'merchant_id=$1';
+      let clause = 'l.merchant_id=$1';
       if (q.search) {
         values.push(`%${q.search}%`);
-        clause += ` AND name ILIKE $2`;
+        clause += ` AND l.name ILIKE $2`;
       }
-      const total = await db.query(`SELECT count(*) FROM payment_links WHERE ${clause}`, values);
+      const total = await db.query(`SELECT count(*) FROM payment_links l WHERE ${clause}`, values);
       values.push(q.pageSize, (q.page - 1) * q.pageSize);
       const rows = await db.query(
-        `SELECT * FROM payment_links WHERE ${clause} ORDER BY created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`,
+        `${linkWithReservations} WHERE ${clause} ORDER BY l.created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`,
         values,
       );
       return {
@@ -1266,40 +1309,50 @@ export async function buildApp(
     { preHandler: [auth, requirePermission('payments.links:manage'), paymentCreationControl] },
     async (request, reply) => {
       const key = idempotencySchema.parse(request.headers['idempotency-key']);
-      const prior = await db.query(
-        `SELECT response_status,response_body FROM idempotency_keys WHERE merchant_id=$1 AND operation='create-link' AND key=$2`,
-        [request.actor!.merchantId, key],
-      );
-      if (prior.rowCount)
-        return reply.code(prior.rows[0].response_status).send(prior.rows[0].response_body);
       const b = createLinkSchema.parse(request.body);
-      const id = newId('plink'),
-        token = newToken();
-      const r = await db.query(
-        `INSERT INTO payment_links(id,merchant_id,token,name,mode,amount_minor,currency,description,customer_reference,reusable,max_successful_payments,redirect_url,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-        [
-          id,
-          request.actor!.merchantId,
-          token,
-          b.name,
-          b.mode,
-          b.amountMinor ?? null,
-          b.currency,
-          b.description ?? null,
-          b.customerReference ?? null,
-          b.reusable,
-          b.maxSuccessfulPayments ?? null,
-          b.redirectUrl ?? null,
-          b.expiresAt ?? null,
-        ],
-      );
-      const body = link(r.rows[0], config.FRONTEND_ORIGIN);
-      await db.query(`INSERT INTO idempotency_keys VALUES($1,'create-link',$2,201,$3)`, [
-        request.actor!.merchantId,
-        key,
-        body,
-      ]);
-      return reply.code(201).send(body);
+      if (provider.name !== 'sandbox' && b.currency !== 'MWK')
+        return reply.code(422).send(apiError(request, 'CURRENCY_UNAVAILABLE', 'The configured payment provider does not support this currency.'));
+      const fingerprint = linkFingerprint(b);
+      const result = await transaction(db, async (client) => {
+        const merchantId = request.actor!.merchantId!;
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${merchantId}:create-link:${key}`]);
+        const prior = await client.query(
+          `SELECT response_status,response_body FROM idempotency_keys WHERE merchant_id=$1 AND operation='create-link' AND key=$2`,
+          [merchantId, key],
+        );
+        if (prior.rowCount) {
+          const saved = prior.rows[0].response_body;
+          if (saved.fingerprint) {
+            if (saved.fingerprint !== fingerprint)
+              throw Object.assign(new Error('The idempotency key was reused with different input.'), { statusCode: 409, code: 'IDEMPOTENCY_CONFLICT' });
+            return { status: prior.rows[0].response_status, body: saved.result };
+          }
+          // Older receipts stored the API response directly. Verify the retry
+          // against its persisted link before upgrading the receipt format.
+          const existing = saved.id ? await client.query('SELECT * FROM payment_links WHERE id=$1 AND merchant_id=$2 FOR UPDATE', [saved.id, merchantId]) : { rowCount: 0, rows: [] };
+          if (!existing.rowCount || storedLinkFingerprint(existing.rows[0]) !== fingerprint)
+            throw Object.assign(new Error('The idempotency key was reused with different input.'), { statusCode: 409, code: 'IDEMPOTENCY_CONFLICT' });
+          await client.query("UPDATE idempotency_keys SET response_body=$1 WHERE merchant_id=$2 AND operation='create-link' AND key=$3", [{ fingerprint, result: saved }, merchantId, key]);
+          return { status: prior.rows[0].response_status, body: saved };
+        }
+
+        const id = newId('plink'), token = newToken();
+        const inserted = await client.query(
+          `INSERT INTO payment_links(id,merchant_id,token,name,mode,amount_minor,currency,description,customer_reference,reusable,max_successful_payments,redirect_url,expires_at)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+          [id, merchantId, token, b.name, b.mode, b.amountMinor ?? null, b.currency, b.description ?? null,
+            b.customerReference ?? null, b.reusable, b.maxSuccessfulPayments ?? null, b.redirectUrl ?? null, b.expiresAt ?? null],
+        );
+        const body = link({ ...inserted.rows[0], reserved_payment_count: 0, pending_payment_count: 0 }, config.FRONTEND_ORIGIN);
+        await client.query("INSERT INTO idempotency_keys(merchant_id,operation,key,response_status,response_body) VALUES($1,'create-link',$2,201,$3)", [merchantId, key, { fingerprint, result: body }]);
+        await client.query(
+          `INSERT INTO audit_events(id,actor_id,merchant_id,action,resource_type,resource_id,metadata)
+           VALUES($1,$2,$3,'PAYMENT_LINK_CREATED','payment_link',$4,$5)`,
+          [newId('aud'), request.actor!.id, merchantId, id, { mode: b.mode, amountMinor: b.amountMinor ?? null, currency: b.currency, reusable: b.reusable, expiresAt: b.expiresAt ?? null }],
+        );
+        return { status: 201, body };
+      });
+      return reply.code(result.status).send(result.body);
     },
   );
   app.get(
@@ -1307,7 +1360,7 @@ export async function buildApp(
     { preHandler: [auth, requirePermission('payments.links:manage')] },
     async (request, reply) => {
       const { id } = z.object({ id: z.string() }).parse(request.params);
-      const r = await db.query('SELECT * FROM payment_links WHERE id=$1 AND merchant_id=$2', [
+      const r = await db.query(`${linkWithReservations} WHERE l.id=$1 AND l.merchant_id=$2`, [
         id,
         request.actor!.merchantId,
       ]);
@@ -1322,26 +1375,73 @@ export async function buildApp(
     async (request, reply) => {
       z.object({ status: z.literal('DISABLED') }).parse(request.body);
       const { id } = z.object({ id: z.string() }).parse(request.params);
-      const r = await db.query(
-        `UPDATE payment_links SET status='DISABLED' WHERE id=$1 AND merchant_id=$2 RETURNING *`,
-        [id, request.actor!.merchantId],
-      );
-      return r.rowCount
-        ? link(r.rows[0], config.FRONTEND_ORIGIN)
-        : reply.code(404).send(apiError(request, 'NOT_FOUND', 'Payment link not found.'));
+      const r = await transaction(db, async (client) => {
+        const current = await client.query('SELECT * FROM payment_links WHERE id=$1 AND merchant_id=$2 FOR UPDATE', [id, request.actor!.merchantId]);
+        if (!current.rowCount) return current;
+        const updated = current.rows[0].status === 'DISABLED' ? current : await client.query(
+          `UPDATE payment_links SET status='DISABLED' WHERE id=$1 AND merchant_id=$2 RETURNING *`, [id, request.actor!.merchantId],
+        );
+        if (current.rows[0].status !== 'DISABLED') await client.query(
+          `INSERT INTO audit_events(id,actor_id,merchant_id,action,resource_type,resource_id,metadata)
+           VALUES($1,$2,$3,'PAYMENT_LINK_DISABLED','payment_link',$4,'{}'::jsonb)`,
+          [newId('aud'), request.actor!.id, request.actor!.merchantId, id],
+        );
+        return updated;
+      });
+      if (!r.rowCount) return reply.code(404).send(apiError(request, 'NOT_FOUND', 'Payment link not found.'));
+      const refreshed = await db.query(`${linkWithReservations} WHERE l.id=$1 AND l.merchant_id=$2`, [id, request.actor!.merchantId]);
+      return link(refreshed.rows[0], config.FRONTEND_ORIGIN);
     },
   );
 
-  app.get('/v1/checkout/:token', async (request, reply) => {
+  app.get(
+    '/v1/payment-links/:id/payments',
+    { preHandler: [auth, requirePermission('payments.links:manage')] },
+    async (request, reply) => {
+      const { id } = z.object({ id: z.string() }).parse(request.params);
+      const q = pageSchema.parse(request.query);
+      const owned = await db.query('SELECT 1 FROM payment_links WHERE id=$1 AND merchant_id=$2', [id, request.actor!.merchantId]);
+      if (!owned.rowCount) return reply.code(404).send(apiError(request, 'NOT_FOUND', 'Payment link not found.'));
+      const [count, rows] = await Promise.all([
+      db.query('SELECT count(*) FROM payments WHERE payment_link_id=$1 AND merchant_id=$2', [id, request.actor!.merchantId]),
+        db.query(`SELECT p.id,p.reference,p.status,p.channel,p.gross_minor,p.currency,p.created_at,p.updated_at,
+            coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.id,'status',a.status,'createdAt',a.created_at,'updatedAt',a.updated_at) ORDER BY a.created_at,a.id)
+              FROM payment_attempts a WHERE a.payment_id=p.id),'[]'::jsonb) AS attempts
+          FROM payments p WHERE p.payment_link_id=$1 AND p.merchant_id=$2
+          ORDER BY p.created_at DESC,p.id DESC LIMIT $3 OFFSET $4`,
+        [id, request.actor!.merchantId, q.pageSize, (q.page - 1) * q.pageSize]),
+      ]);
+      return {
+        data: rows.rows.map((row: any) => ({
+          id: row.id, reference: row.reference, status: row.status, channel: row.channel,
+          amount: money(row.gross_minor, row.currency), createdAt: row.created_at,
+          updatedAt: row.updated_at, attempts: row.attempts,
+        })),
+        page: q.page, pageSize: q.pageSize, total: Number(count.rows[0].count),
+      };
+    },
+  );
+
+  app.get('/v1/checkout/:token', {
+    preHandler: [
+      rateLimit(rateLimits, config, 'payment-link-checkout-read:ip', 120, 60, (r) => r.ip),
+      rateLimit(rateLimits, config, 'payment-link-checkout-read:token', 60, 60, (r) => String((r.params as any).token)),
+    ],
+  }, async (request, reply) => {
     const { token } = z.object({ token: z.string() }).parse(request.params);
     const r = await db.query(
-      `SELECT l.*,m.name merchant_name FROM payment_links l JOIN merchants m ON m.id=l.merchant_id WHERE token=$1`,
+      `SELECT l.*,m.name merchant_name,
+        (SELECT count(*) FROM payments p WHERE p.payment_link_id=l.id
+          AND p.merchant_id=l.merchant_id
+          AND p.status IN ('PROCESSING','PENDING','SUCCEEDED','REFUND_PENDING','PARTIALLY_REFUNDED','REFUNDED')) AS reserved_payment_count,
+        (SELECT count(*) FROM payments p WHERE p.payment_link_id=l.id AND p.merchant_id=l.merchant_id AND p.status IN ('PROCESSING','PENDING')) AS pending_payment_count
+       FROM payment_links l JOIN merchants m ON m.id=l.merchant_id WHERE token=$1`,
       [token],
     );
     if (!r.rowCount)
       return reply.code(404).send(apiError(request, 'NOT_FOUND', 'This checkout link is invalid.'));
     const x = r.rows[0];
-    const expired = x.status !== 'ACTIVE' || (x.expires_at && new Date(x.expires_at) < new Date());
+    const checkoutStatus = paymentLinkPublicStatus(x);
     return {
       token: x.token,
       reference: `LINK-${x.id}`,
@@ -1351,13 +1451,17 @@ export async function buildApp(
       amount: money(x.amount_minor, x.currency),
       availableChannels: provider.name === 'flutterwave' ? ['CARD'] : provider.name === 'onekhusa' ? ['MOBILE_MONEY'] : ['MOBILE_MONEY', 'CARD', 'BANK_TRANSFER'],
       requiredCustomerFields: ['name', 'phone'],
-      status: expired ? 'EXPIRED' : 'READY',
+      status: checkoutStatus,
       expiresAt: x.expires_at ?? new Date(Date.now() + 900000).toISOString(),
     };
   });
   app.post(
     '/v1/checkout/:token/submit',
-    { preHandler: paymentCreationControl },
+    { preHandler: [
+      paymentCreationControl,
+      rateLimit(rateLimits, config, 'payment-link-checkout-submit:ip', 30, 60, (r) => r.ip),
+      rateLimit(rateLimits, config, 'payment-link-checkout-submit:token', 10, 60, (r) => String((r.params as any).token)),
+    ] },
     async (request, reply) => {
       const key = idempotencySchema.parse(request.headers['idempotency-key']);
       const { token } = z.object({ token: z.string() }).parse(request.params);

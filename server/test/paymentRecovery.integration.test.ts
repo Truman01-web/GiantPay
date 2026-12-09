@@ -13,6 +13,7 @@ const url = process.env.TEST_DATABASE_URL ? requireSafeTestDatabase(process.env.
 const suite = url ? describe : describe.skip;
 const schema = `recovery_${randomUUID().replaceAll('-', '')}`;
 let admin: pg.Pool, db: pg.Pool;
+let auditCutoff: Date;
 function fixture(overrides = {}): FlutterwaveVerifyResponse {
   return { status: 'success', message: 'synthetic', data: { id: 123, tx_ref: 'GP-recovery', currency: 'MWK', amount: 10, status: 'successful', ...overrides } as NonNullable<FlutterwaveVerifyResponse['data']> };
 }
@@ -29,8 +30,9 @@ suite('uncertain payment recovery with real PostgreSQL', () => {
   });
   afterAll(async () => { await db?.end(); await admin?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); await admin?.end(); });
   beforeEach(async () => {
-    await db.query('TRUNCATE outbox_events,journal_postings,journal_entries,ledger_accounts,webhook_receipts,payment_attempts,payment_events,audit_events,payments,users,merchants CASCADE');
-    await db.query(`INSERT INTO merchants(id,name) VALUES('m','Synthetic');
+    await db.query('TRUNCATE outbox_events,journal_postings,journal_entries,ledger_accounts,webhook_receipts,payment_attempts,payment_events,payments CASCADE');
+    auditCutoff=(await db.query('SELECT clock_timestamp() AS cutoff')).rows[0].cutoff;
+    await db.query(`INSERT INTO merchants(id,name) VALUES('m','Synthetic') ON CONFLICT (id) DO NOTHING;
       INSERT INTO payments(id,merchant_id,reference,status,channel,provider_name,gross_minor,currency,created_at)
       VALUES('p','m','GP-recovery','PROCESSING','CARD','flutterwave',1000,'MWK',now()-interval '2 minutes');
       INSERT INTO payment_attempts(id,payment_id,provider,status) VALUES('a','p','flutterwave','PROCESSING')`);
@@ -55,7 +57,7 @@ suite('uncertain payment recovery with real PostgreSQL', () => {
     await db.query("UPDATE payments SET recovery_attempts=7 WHERE id='p'"); await w.instance.tick();
     const p = await payment(); expect(p.status).toBe('PROCESSING'); expect(p.recovery_attempts).toBe(8); expect(p.recovery_escalated_at).not.toBeNull();
     expect(new Date(p.recovery_next_at).getTime()).toBeGreaterThan(Date.now()); expect(await w.instance.tick()).toBe(false);
-    const audit = (await db.query("SELECT action,metadata FROM audit_events WHERE resource_id='p'")).rows;
+    const audit = (await db.query("SELECT action,metadata FROM audit_events WHERE resource_id='p' AND occurred_at >= $1",[auditCutoff])).rows;
     expect(audit).toContainEqual(expect.objectContaining({ action:'PAYMENT_RECOVERY_ESCALATED' })); expect(JSON.stringify(audit)).not.toContain('secret');
   });
   it('recovers an expired lease after restart without resetting the attempt budget', async () => {
@@ -112,7 +114,7 @@ suite('uncertain payment recovery with real PostgreSQL', () => {
     expect((await payment()).status).toBe('PROCESSING'); expect(await journals()).toBe(0);
     expect((await db.query('SELECT count(*)::int n FROM webhook_receipts')).rows[0].n).toBe(0);
     expect((await db.query('SELECT count(*)::int n FROM outbox_events')).rows[0].n).toBe(0);
-    expect((await db.query("SELECT action FROM audit_events WHERE resource_id='p'")).rows).toEqual([{action:'PAYMENT_RECOVERY_CLAIMED'}]);
+    expect((await db.query("SELECT action FROM audit_events WHERE resource_id='p' AND occurred_at >= $1",[auditCutoff])).rows).toEqual([{action:'PAYMENT_RECOVERY_CLAIMED'}]);
     await db.query("UPDATE payments SET recovery_next_at=now(),recovery_lease_until=now()-interval '1 second' WHERE id='p'");
     await worker().instance.tick(); expect(await journals()).toBe(1);
   });
