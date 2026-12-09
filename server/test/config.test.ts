@@ -17,6 +17,11 @@ describe('configuration safety', () => {
     expect(loadConfig({ ...base, NODE_ENV: 'development' })).toMatchObject({ PAYMENT_PROVIDER: 'sandbox' });
   });
 
+  it('keeps OneKhusa payouts disabled by default and refuses production enablement', () => {
+    expect(loadConfig({ ...base, NODE_ENV: 'development' }).ONEKHUSA_PAYOUTS_ENABLED).toBe(false);
+    expect(() => loadConfig({ ...productionBase, NODE_ENV: 'production', WEBHOOK_SECRET_KEY: 'k'.repeat(32), REDIS_URL: 'rediss://cache.invalid', TRUSTED_PROXIES: '10.0.0.1', FRONTEND_ORIGIN: 'https://app.invalid', COOKIE_SECURE: 'true', ONEKHUSA_PAYOUTS_ENABLED: 'true' })).toThrow(/production/i);
+  });
+
   it('fails closed to secure binary evidence and allows explicit sandbox metadata mode only in sandbox', () => {
     expect(loadConfig({ ...base, FRONTEND_ORIGIN: 'https://checkout.example.test', NODE_ENV: 'test', DEPLOYMENT_ENVIRONMENT: 'sandbox' })).toMatchObject({ ONBOARDING_EVIDENCE_MODE: 'secure_binary' });
     expect(loadConfig({ ...base, FRONTEND_ORIGIN: 'https://checkout.example.test', NODE_ENV: 'test', DEPLOYMENT_ENVIRONMENT: 'sandbox', ONBOARDING_EVIDENCE_MODE: 'sandbox_metadata' })).toMatchObject({ ONBOARDING_EVIDENCE_MODE: 'sandbox_metadata' });

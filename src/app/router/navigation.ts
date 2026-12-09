@@ -40,6 +40,7 @@ export const MERCHANT_NAV: NavGroup[] = [
     label: 'Payments',
     items: [
       { label: 'Transactions', to: '/transactions', icon: Receipt, permission: 'payments:read' },
+      { label: 'Payouts', to: '/payouts', icon: Landmark, permission: 'payouts:read' },
       { label: 'Payment links', to: '/payment-links', icon: Link2, permission: 'payments.links:manage' },
       { label: 'Scan to pay', to: '/scan-to-pay', icon: QrCode, permission: 'payments.links:manage' },
       { label: 'Refunds', to: '/refunds', icon: RotateCcw, permission: 'payments.refunds:request' },
@@ -84,6 +85,7 @@ export const ADMIN_NAV: NavGroup[] = [
       { label: 'Transactions', to: '/admin/transactions', icon: Receipt, permission: 'platform.transactions.read' },
       { label: 'Refunds', to: '/admin/refunds', icon: RotateCcw, permission: 'platform.refunds.read' },
       { label: 'Refund approvals', to: '/admin/refunds/pending', icon: RotateCcw, permission: 'platform.refunds.read' },
+      { label: 'Payout operations', to: '/admin/payouts', icon: Landmark, permission: 'platform.payouts.read' },
       { label: 'Settlements', to: '/admin/settlements', icon: Landmark, permission: 'platform.settlements.read' },
       { label: 'Reconciliation', to: '/admin/reconciliation', icon: GitCompareArrows, permission: 'platform.reconciliation.read' },
       { label: 'Exceptions', to: '/admin/exceptions', icon: GitCompareArrows, permission: 'platform.reconciliation.read' },

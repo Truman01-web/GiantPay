@@ -18,6 +18,8 @@ tags:
   - name: Checkout
   - name: Provider webhooks
   - name: Refunds
+  - name: Payouts
+  - name: Platform payouts
   - name: Dashboard
   - name: Ledger
   - name: Developer API keys
@@ -57,6 +59,34 @@ paths:
         - { in: query, name: cursor, schema: { type: string } }
         - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
       responses: { '200': { description: User-isolated notification page }, '401': { description: Authentication required }, '403': { description: Permission denied } }
+  /payouts/capabilities:
+    get: { tags: [Payouts], operationId: getPayoutCapabilities, summary: Get enabled OneKhusa sandbox payout connectors and account limits, responses: { '200': { description: Configured sandbox payout capabilities }, '503': { $ref: '#/components/responses/Error' } } }
+  /payouts:
+    get: { tags: [Payouts], operationId: listPayouts, summary: List payouts scoped to the authenticated merchant, responses: { '200': { description: Paginated payout history }, '403': { $ref: '#/components/responses/Error' } } }
+    post:
+      tags: [Payouts]
+      operationId: createPayout
+      summary: Reserve merchant funds and request payout approval
+      description: Idempotent MWK payout request. Provider submission starts only after an independent merchant approver; provider acceptance is not final success.
+      parameters: [{ in: header, name: Idempotency-Key, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [amountMinor, currency, connectorId, beneficiaryName, beneficiaryAccountNumber, description], properties: { amountMinor: { type: integer, minimum: 1 }, currency: { const: MWK }, connectorId: { type: integer, minimum: 1 }, beneficiaryName: { type: string, minLength: 2, maxLength: 120 }, beneficiaryAccountNumber: { type: string, minLength: 5, maxLength: 40 }, description: { type: string, minLength: 3, maxLength: 120 } } } } } }
+      responses: { '202': { description: Funds reserved; awaiting independent approval }, '409': { $ref: '#/components/responses/Error' }, '422': { $ref: '#/components/responses/Error' }, '503': { $ref: '#/components/responses/Error' } }
+  /payouts/{id}:
+    get: { tags: [Payouts], operationId: getPayout, summary: Get a merchant-scoped payout and audit events, parameters: [{ in: path, name: id, required: true, schema: { type: string } }], responses: { '200': { description: Payout with masked beneficiary account }, '404': { $ref: '#/components/responses/Error' } } }
+  /payouts/{id}/approve:
+    post: { tags: [Payouts], operationId: approvePayout, summary: Approve and submit a payout without treating provider acceptance as success, parameters: [{ in: path, name: id, required: true, schema: { type: string } }, { in: header, name: Idempotency-Key, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }], responses: { '202': { description: Submitted or processing; final status awaits verified provider evidence }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } } }
+  /payouts/{id}/reject:
+    post: { tags: [Payouts], operationId: rejectPayout, summary: Reject a pending payout and release its reservation, parameters: [{ in: path, name: id, required: true, schema: { type: string } }, { in: header, name: Idempotency-Key, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 3, maxLength: 300 } } } } } }, responses: { '200': { description: Rejected; merchant reservation released }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } } }
+  /payouts/{id}/provider-approve:
+    post: { tags: [Payouts], operationId: providerApprovePayout, summary: 'Complete the independent provider approval step for configured OneKhusa 4-eye or 6-eye workflows after status reconciliation', parameters: [{ in: path, name: id, required: true, schema: { type: string } }, { in: header, name: Idempotency-Key, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }], responses: { '202': { description: Approval submitted; provider confirmation remains pending }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } } }
+  /payouts/{id}/refresh:
+    post: { tags: [Payouts], operationId: refreshPayoutStatus, summary: Reconcile status by OneKhusa transaction or source reference without resubmitting the payout, parameters: [{ in: path, name: id, required: true, schema: { type: string } }, { in: header, name: Idempotency-Key, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }], responses: { '200': { description: Current payout state }, '202': { description: No unique provider match yet; reservation remains held }, '409': { $ref: '#/components/responses/Error' } } }
+  /webhooks/providers/onekhusa/payouts:
+    post: { tags: [Payouts], operationId: oneKhusaPayoutWebhook, summary: 'Verify and process OneKhusa payout success, failure, or reversal notifications', parameters: [{ in: header, name: X-OneKhusa-Webhook-Event, required: true, schema: { enum: [payout.success, payout.failed, payout.reversed] } }, { in: header, name: X-OneKhusa-Webhook-Signature, required: true, schema: { type: string } }, { in: header, name: X-OneKhusa-Merchant-Account-Number, required: true, schema: { type: string, pattern: '^[0-9]{8}$' } }], responses: { '200': { description: Verified event processed or already received }, '401': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } } }
+  /platform/payouts:
+    get: { tags: [Platform payouts], operationId: listPlatformPayouts, summary: List cross-merchant payouts for authorized finance staff, responses: { '200': { description: Payout operations list with masked beneficiary details }, '403': { $ref: '#/components/responses/Error' } } }
+  /platform/payouts/{id}:
+    get: { tags: [Platform payouts], operationId: getPlatformPayout, summary: Review payout events and webhook receipts for an authorized finance staff member, parameters: [{ in: path, name: id, required: true, schema: { type: string } }], responses: { '200': { description: Payout investigation record with masked beneficiary details }, '404': { $ref: '#/components/responses/Error' } } }
   /notifications/unread-count:
     get:
       operationId: getNotificationUnreadCount

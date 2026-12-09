@@ -42,6 +42,8 @@ import type { SmtpSender } from './smtpRegistrationOtp.js';
 import { registerScanToPayRoutes } from './payments/scanToPayRoutes.js';
 import { registerFlutterwaveRoutes } from './payments/flutterwaveRoutes.js';
 import { registerOneKhusaRoutes } from './payments/oneKhusaRoutes.js';
+import { registerPayoutRoutes } from './payouts/routes.js';
+import { OneKhusaPayoutProvider } from './payouts/oneKhusaPayoutProvider.js';
 import { operationalMetrics } from './operations/metrics.js';
 import { operationalControlGuard } from './operations/controls.js';
 import { decideRefundState, RefundDecisionError } from './refundDecision.js';
@@ -340,7 +342,8 @@ export async function buildApp(
     const isWebhook =
       path === '/v1/webhooks/providers/sandbox' ||
       path === '/v1/webhooks/providers/flutterwave' ||
-      path === '/v1/webhooks/providers/onekhusa';
+      path === '/v1/webhooks/providers/onekhusa' ||
+      path === '/v1/webhooks/providers/onekhusa/payouts';
     if (!isWebhook) return payload;
     const chunks: Buffer[] = [];
     let size = 0;
@@ -1132,6 +1135,16 @@ export async function buildApp(
   await registerScanToPayRoutes(app, config, db, rateLimits, provider);
   await registerFlutterwaveRoutes(app, config, db, rateLimits, provider);
   await registerOneKhusaRoutes(app, config, db, rateLimits, provider);
+  const oneKhusaPayoutProvider = config.ONEKHUSA_PAYOUTS_ENABLED && config.ONEKHUSA_API_KEY && config.ONEKHUSA_API_SECRET && config.ONEKHUSA_ORGANISATION_ID && config.ONEKHUSA_MERCHANT_ACCOUNT_NUMBER
+    ? new OneKhusaPayoutProvider({
+        apiKey: config.ONEKHUSA_API_KEY,
+        apiSecret: config.ONEKHUSA_API_SECRET,
+        organisationId: config.ONEKHUSA_ORGANISATION_ID,
+        merchantAccountNumber: config.ONEKHUSA_MERCHANT_ACCOUNT_NUMBER,
+        baseUrl: config.ONEKHUSA_PAYOUT_BASE_URL,
+      })
+    : null;
+  await registerPayoutRoutes(app, config, db, rateLimits, oneKhusaPayoutProvider);
 
   app.get(
     '/v1/payments',

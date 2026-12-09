@@ -45,6 +45,7 @@ export const ScanToPayDetailPage = lazy(() => import('@/pages/ScanToPayDetailPag
 export const RefundsPage = lazy(() => import('@/pages/RefundsPage'));
 export const RefundDetailPage = lazy(() => import('@/pages/RefundDetailPage'));
 export const SettlementsPage = lazy(() => import('@/pages/SettlementsPage'));
+export const PayoutsPage = lazy(() => import('@/pages/PayoutsPage'));
 export const SettlementDetailPage = lazy(() => import('@/pages/SettlementDetailPage'));
 export const ReconciliationPage = lazy(() => import('@/pages/ReconciliationPage'));
 export const ReconciliationRunDetailPage = lazy(() => import('@/pages/ReconciliationRunDetailPage'));
@@ -80,6 +81,8 @@ export const AdminTransactionDetailPage = lazy(() => import('@/pages/admin/Platf
 export const AdminRefundsPage = lazy(() => import('@/pages/admin/PlatformResourcePages').then((module) => ({ default: module.AdminRefundsPage })));
 export const AdminPendingRefundsPage = lazy(() => import('@/pages/admin/PlatformResourcePages').then((module) => ({ default: module.AdminPendingRefundsPage })));
 export const AdminSettlementsPage = lazy(() => import('@/pages/admin/PlatformResourcePages').then((module) => ({ default: module.AdminSettlementsPage })));
+export const AdminPayoutsPage = lazy(() => import('@/pages/admin/PlatformResourcePages').then((module) => ({ default: module.AdminPayoutsPage })));
+export const AdminPayoutDetailPage = lazy(() => import('@/pages/admin/PlatformResourcePages').then((module) => ({ default: module.AdminPayoutDetailPage })));
 export const AdminReconciliationPage = lazy(() => import('@/pages/admin/PlatformResourcePages').then((module) => ({ default: module.AdminReconciliationPage })));
 export const AdminExceptionsPage = lazy(() => import('@/pages/admin/PlatformResourcePages').then((module) => ({ default: module.AdminExceptionsPage })));
 export const AdminExceptionDetailPage = lazy(() => import('@/pages/admin/PlatformResourcePages').then((module) => ({ default: module.AdminExceptionDetailPage })));
