@@ -12,6 +12,7 @@ import { developersHandlers } from './developers';
 import { teamHandlers } from './team';
 import { adminHandlers } from './admin';
 import { supportHandlers } from './support';
+import { scanToPayHandlers } from './scanToPay';
 
 export const handlers = [
   ...authHandlers,
@@ -28,4 +29,5 @@ export const handlers = [
   ...teamHandlers,
   ...adminHandlers,
   ...supportHandlers,
+  ...scanToPayHandlers,
 ];

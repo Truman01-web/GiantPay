@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { transaction as dbTx } from '../db.js';
 import { initiateCheckout } from './initiateCheckout.js';
 import { qrCheckoutUrl } from './qrCheckoutUrl.js';
+import { calculateQrCheckoutFeeMinor } from './checkoutFees.js';
 /**
  * Scan-to-Pay backend routes.
  *
@@ -43,9 +44,9 @@ const createQrSchema = z.object({
   label: z.string().trim().min(1).max(100),
   currency: z.string().regex(/^[A-Z]{3}$/).default('MWK'),
   mode: z.enum(['FIXED', 'CUSTOMER_ENTERED']),
-  amountMinor: z.number().int().positive().optional(),
-  minAmountMinor: z.number().int().positive().optional(),
-  maxAmountMinor: z.number().int().positive().optional(),
+  amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  minAmountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  maxAmountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   expiresAt: z.iso.datetime().optional(),
   maxSuccessfulPayments: z.number().int().positive().optional(),
 }).superRefine((v, c) => {
@@ -285,7 +286,7 @@ export async function registerScanToPayRoutes(
         channel: z.enum(['MOBILE_MONEY', 'CARD', 'BANK_TRANSFER']),
         // For CUSTOMER_ENTERED mode, the customer supplies the amount.
         // For FIXED mode, this field is ignored — amount comes from the DB.
-        requestedAmountMinor: z.number().int().positive().optional(),
+        requestedAmountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
         customer: customerSchema,
       }).parse(request.body);
 
@@ -333,7 +334,7 @@ export async function registerScanToPayRoutes(
 
       const result = await initiateCheckout(db, provider, {
         merchantId: qr.merchant_id, sourceId: qr.id, kind: 'qr-checkout', key,
-        amountMinor, currency: qr.currency, feeMinor: Math.round(amountMinor * (body.channel === 'BANK_TRANSFER' ? 0.02 : 0.03)),
+        amountMinor, currency: qr.currency, feeMinor: calculateQrCheckoutFeeMinor(amountMinor, body.channel),
         description: 'QR payment: ' + qr.label, channel: body.channel, customer: body.customer,
       });
 

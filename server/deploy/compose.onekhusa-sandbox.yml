@@ -1,0 +1,29 @@
+# Opt in to OneKhusa sandbox collections by adding this file after
+# compose.sandbox.yml. The default deployment remains on the local simulator.
+services:
+  api:
+    environment:
+      PAYMENT_PROVIDER: onekhusa
+      ONEKHUSA_API_KEY_FILE: /run/secrets/onekhusa_api_key
+      ONEKHUSA_API_SECRET_FILE: /run/secrets/onekhusa_api_secret
+      ONEKHUSA_WEBHOOK_SECRET_SUCCESS_FILE: /run/secrets/onekhusa_webhook_secret_success
+      ONEKHUSA_WEBHOOK_SECRET_FAILED_FILE: /run/secrets/onekhusa_webhook_secret_failed
+      ONEKHUSA_WEBHOOK_SECRET_REVERSED_FILE: /run/secrets/onekhusa_webhook_secret_reversed
+      ONEKHUSA_ORGANISATION_ID: ${ONEKHUSA_ORGANISATION_ID:?set OneKhusa sandbox organisation ID}
+      ONEKHUSA_MERCHANT_ACCOUNT_NUMBER: ${ONEKHUSA_MERCHANT_ACCOUNT_NUMBER:?set OneKhusa sandbox merchant account number}
+      ONEKHUSA_AIRTEL_CONNECTOR_ID: ${ONEKHUSA_AIRTEL_CONNECTOR_ID:?set confirmed sandbox Airtel connector ID}
+      ONEKHUSA_TNM_CONNECTOR_ID: ${ONEKHUSA_TNM_CONNECTOR_ID:?set confirmed sandbox TNM connector ID}
+      ONEKHUSA_CAPTURED_BY_EMAIL: ${ONEKHUSA_CAPTURED_BY_EMAIL:?set OneKhusa sandbox operator email}
+    secrets:
+      - onekhusa_api_key
+      - onekhusa_api_secret
+      - onekhusa_webhook_secret_success
+      - onekhusa_webhook_secret_failed
+      - onekhusa_webhook_secret_reversed
+
+secrets:
+  onekhusa_api_key: {file: "${SECRETS_DIR:?set SECRETS_DIR}/onekhusa_api_key"}
+  onekhusa_api_secret: {file: "${SECRETS_DIR:?set SECRETS_DIR}/onekhusa_api_secret"}
+  onekhusa_webhook_secret_success: {file: "${SECRETS_DIR:?set SECRETS_DIR}/onekhusa_webhook_secret_success"}
+  onekhusa_webhook_secret_failed: {file: "${SECRETS_DIR:?set SECRETS_DIR}/onekhusa_webhook_secret_failed"}
+  onekhusa_webhook_secret_reversed: {file: "${SECRETS_DIR:?set SECRETS_DIR}/onekhusa_webhook_secret_reversed"}
