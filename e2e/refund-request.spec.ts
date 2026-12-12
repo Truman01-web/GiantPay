@@ -21,23 +21,18 @@ test('an authorized user requests a refund within the backend-confirmed refundab
     window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
   });
   await expect(page).toHaveURL(/\/transactions$/);
-  await page.getByRole('button', { name: /^status/i }).click();
-  await page.getByRole('menuitemcheckbox', { name: /succeeded/i }).click();
-  await page.keyboard.press('Escape');
-
-  // The responsive data table exposes transaction entries as buttons that
-  // contain cells, rather than semantic table rows.
-  await page.getByRole('button').filter({ hasText: /GP-\d+/ }).first().click();
+  // Use the deterministic, refundable success fixture directly. This avoids
+  // depending on menu timing and hidden desktop table rows in mobile WebKit.
+  await page.getByRole('button', { name: /GP-100109 .*Succeeded/i }).click();
   await expect(page).toHaveURL(/\/transactions\/pay_/);
 
   const requestRefundButton = page.getByRole('link', { name: /request refund/i });
-  if (await requestRefundButton.isVisible()) {
-    await requestRefundButton.click();
-    await expect(page.getByRole('heading', { name: /request a refund/i })).toBeVisible();
+  await expect(requestRefundButton).toBeVisible();
+  await requestRefundButton.click();
+  await expect(page.getByRole('heading', { name: /request a refund/i })).toBeVisible();
 
-    await page.getByLabel(/reason/i).fill('E2E automated refund request');
-    await page.getByRole('button', { name: /submit refund request/i }).click();
+  await page.getByLabel(/reason/i).fill('E2E automated refund request');
+  await page.getByRole('button', { name: /submit refund request/i }).click();
 
-    await expect(page.getByRole('heading', { name: /request a refund/i })).not.toBeVisible({ timeout: 10_000 });
-  }
+  await expect(page.getByRole('heading', { name: /request a refund/i })).not.toBeVisible({ timeout: 10_000 });
 });

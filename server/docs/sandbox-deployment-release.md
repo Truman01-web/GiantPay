@@ -12,6 +12,22 @@ The reconciliation worker is deliberately read-only: Phase 3 reconciliation rema
 
 Set `NODE_ENV=production`, `DEPLOYMENT_ENVIRONMENT=sandbox`, `PAYMENT_PROVIDER=sandbox`, `FRONTEND_ORIGIN=https://giantpay.mw`, `COOKIE_SECURE=true`, and exact proxy CIDRs in `TRUSTED_PROXIES`. `FRONTEND_ORIGIN` is also the public QR checkout origin. If the merchant frontend is served from a different origin, configure its `VITE_PUBLIC_CHECKOUT_ORIGIN` to match. Hosted origins must use HTTPS; local HTTP is limited to loopback. The API accepts CORS only from the configured origin. `DATABASE_URL` must require certificate verification and `REDIS_URL` must use `rediss://`.
 
+The default deployment uses the deterministic simulator. To opt into OneKhusa
+sandbox collections, add `deploy/compose.onekhusa-sandbox.yml` after
+`deploy/compose.sandbox.yml` in the Compose command. Provide only OneKhusa
+sandbox credentials in the five secret files named by that override and set
+`ONEKHUSA_ORGANISATION_ID`, `ONEKHUSA_MERCHANT_ACCOUNT_NUMBER`,
+`ONEKHUSA_AIRTEL_CONNECTOR_ID`, `ONEKHUSA_TNM_CONNECTOR_ID`, and
+`ONEKHUSA_CAPTURED_BY_EMAIL`. The payment adapter is pinned to
+`https://api.onekhusa.com/sandbox/v1`; production collections and payouts remain
+disabled. Configure OneKhusa's three collection callbacks to the public
+`/v1/webhooks/providers/onekhusa` URL with the matching per-event secrets.
+For disbursement testing, use the separate
+`deploy/compose.onekhusa-payouts-sandbox.yml` overlay and follow
+[`onekhusa-payouts.md`](onekhusa-payouts.md) for its account-specific limits,
+fees, connector allowlist, and secrets. The default deployment keeps payout
+routes disabled, and the overlay is pinned to the OneKhusa sandbox API.
+
 Inject `DATABASE_URL`, `REDIS_URL`, `PASSWORD_PEPPER`, `COOKIE_SECRET`, `SANDBOX_WEBHOOK_SECRET`, and `WEBHOOK_SECRET_KEY` through the corresponding `_FILE` variables and mounted secret files. Never place values in images, Compose files, logs, examples, or Git. Rotate one secret at a time through the platform secret manager, restart all processes, invalidate affected sessions or signatures, and retain old webhook decryption material only for an explicitly bounded migration window.
 
 ## Build, release, and integrity

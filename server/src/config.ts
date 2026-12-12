@@ -162,7 +162,10 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): z.output<ty
   if (config.NODE_ENV === 'production' && new URL(config.STAFF_FRONTEND_ORIGIN).protocol !== 'https:') throw new Error('STAFF_FRONTEND_ORIGIN must use HTTPS in production');
   if (config.ONBOARDING_EVIDENCE_MODE === 'sandbox_metadata' && config.DEPLOYMENT_ENVIRONMENT !== 'sandbox') throw new Error('ONBOARDING_EVIDENCE_MODE=sandbox_metadata is restricted to sandbox deployments');
   if (config.DEPLOYMENT_ENVIRONMENT === 'production' && config.PAYMENT_PROVIDER === 'sandbox') throw new Error('PAYMENT_PROVIDER=sandbox is forbidden for production payment deployment');
-  if (config.DEPLOYMENT_ENVIRONMENT === 'sandbox' && config.PAYMENT_PROVIDER !== 'sandbox') throw new Error('Sandbox deployment requires PAYMENT_PROVIDER=sandbox');
+  // The default hosted sandbox remains on the deterministic simulator. An
+  // explicit OneKhusa opt-in is also safe here because its client is pinned
+  // to OneKhusa's sandbox API; production collections remain blocked below.
+  if (config.DEPLOYMENT_ENVIRONMENT === 'sandbox' && !['sandbox', 'onekhusa'].includes(config.PAYMENT_PROVIDER)) throw new Error('Sandbox deployment requires PAYMENT_PROVIDER=sandbox or onekhusa.');
   if (config.NODE_ENV === 'production' && config.DEPLOYMENT_ENVIRONMENT === 'sandbox' && config.FRONTEND_ORIGIN !== 'https://giantpay.mw') throw new Error('Sandbox deployment FRONTEND_ORIGIN must be https://giantpay.mw');
   if (config.NODE_ENV === 'production' && config.DEPLOYMENT_ENVIRONMENT === 'sandbox' && config.STAFF_FRONTEND_ORIGIN !== 'https://admin.giantpay.mw') throw new Error('Sandbox deployment STAFF_FRONTEND_ORIGIN must be https://admin.giantpay.mw');
   if (config.NODE_ENV === 'production' && [config.PASSWORD_PEPPER,config.COOKIE_SECRET,config.SANDBOX_WEBHOOK_SECRET].some(value=>/^(.)\1+$/.test(value))) throw new Error('Development-only secrets are forbidden in production');
@@ -194,8 +197,8 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): z.output<ty
     }
   }
   if (config.ONEKHUSA_PAYOUTS_ENABLED) {
-    if (config.NODE_ENV === 'production' || config.DEPLOYMENT_ENVIRONMENT === 'production' || config.REAL_PAYOUTS_ENABLED)
-      throw new Error('OneKhusa payout execution is disabled in production.');
+    if (config.DEPLOYMENT_ENVIRONMENT === 'production' || config.REAL_PAYOUTS_ENABLED)
+      throw new Error('OneKhusa payout execution is disabled for production deployments.');
     if (config.ONEKHUSA_PAYOUT_BASE_URL !== 'https://api.onekhusa.com/sandbox/v1')
       throw new Error('OneKhusa payout execution is restricted to the official sandbox endpoint.');
     if (!config.ONEKHUSA_API_KEY || !config.ONEKHUSA_API_SECRET || !config.ONEKHUSA_ORGANISATION_ID || !config.ONEKHUSA_MERCHANT_ACCOUNT_NUMBER)

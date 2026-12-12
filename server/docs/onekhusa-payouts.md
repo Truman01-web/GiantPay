@@ -35,6 +35,14 @@ Copy values from the merchant's approved OneKhusa sandbox account into environme
 
 All listed fields other than the false-by-default flag are required before enabling the sandbox feature. Configure the source collection credentials separately if OneKhusa collections are also used. Never reuse collection connector IDs as payout connector IDs without checking the payout account's connector list.
 
+For the hosted sandbox Compose deployment, keep the base simulator unchanged
+unless an approved OneKhusa sandbox account is being tested. In that case, add
+`deploy/compose.onekhusa-payouts-sandbox.yml` after `deploy/compose.sandbox.yml`.
+The overlay enables only the OneKhusa sandbox payout routes, leaves automated
+recovery off, and requires all limits, fees, connector allowlists, and mounted
+secrets before the API starts. Never use production credentials or beneficiary
+details with this overlay.
+
 ## GiantPay API
 
 - `GET /v1/payouts/capabilities`

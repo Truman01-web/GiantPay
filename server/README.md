@@ -87,11 +87,14 @@ starts or exposes the Vitest development server.
 
 ## Payment provider boundary
 
-`src/providers/types.ts` defines the provider-neutral interface. The only
-implementation is the deterministic local sandbox provider. Configuration
-rejects that provider when `NODE_ENV=production`; it has no external endpoint
-or real credentials. Checkout records a payment attempt, but only a verified
-provider webhook may advance its backend-confirmed status.
+`src/providers/types.ts` defines the provider-neutral interface. The default
+provider is the deterministic local sandbox simulator. Hosted sandbox
+deployments can opt into OneKhusa sandbox collections with
+`deploy/compose.onekhusa-sandbox.yml`; the standard deployment remains on the
+simulator. OneKhusa production collections are disabled, and real payouts stay
+disabled. Checkout records a payment attempt, but only a verified provider
+webhook may advance its backend-confirmed status. See
+[`docs/sandbox-deployment-release.md`](docs/sandbox-deployment-release.md).
 
 ## Sandbox webhook
 

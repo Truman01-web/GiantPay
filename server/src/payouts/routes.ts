@@ -15,7 +15,7 @@ const page = z.object({ page: z.coerce.number().int().min(1).default(1), pageSiz
 const idempotencyKey = z.string().min(8).max(128);
 const payoutBody = z.object({
   amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  merchantFeeMinor: z.string().regex(/^\d+$/).optional(),
+  merchantFeeMinor: z.string().regex(/^\d{1,16}$/).optional(),
   currency: z.literal('MWK'),
   connectorId: z.number().int().positive(),
   beneficiaryId: z.string().min(1).max(100).optional(),
@@ -39,7 +39,8 @@ function moneyMinor(value: number): bigint | null {
   const text = String(value);
   if (!/^\d+(?:\.\d{1,2})?$/.test(text)) return null;
   const [units, decimals = ''] = text.split('.');
-  return BigInt(units!) * 100n + BigInt((decimals + '00').slice(0,2));
+  const minor = BigInt(units!) * 100n + BigInt((decimals + '00').slice(0,2));
+  return minor <= BigInt(Number.MAX_SAFE_INTEGER) ? minor : null;
 }
 export function payoutProviderFeeMinor(value: number|undefined, required: boolean): string|null {
   if(value===undefined){if(required)throw new PayoutError('PAYOUT_PROVIDER_FEE_MISSING','OneKhusa did not return a provider fee for the successful payout.',409);return null;}

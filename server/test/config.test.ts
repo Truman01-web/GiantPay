@@ -17,6 +17,42 @@ describe('configuration safety', () => {
     expect(loadConfig({ ...base, NODE_ENV: 'development' })).toMatchObject({ PAYMENT_PROVIDER: 'sandbox' });
   });
 
+  it('allows an explicit OneKhusa sandbox collection provider but keeps production collections disabled', () => {
+    const oneKhusaSandbox = {
+      ...productionBase,
+      NODE_ENV: 'production',
+      DEPLOYMENT_ENVIRONMENT: 'sandbox',
+      FRONTEND_ORIGIN: 'https://giantpay.mw',
+      STAFF_FRONTEND_ORIGIN: 'https://admin.giantpay.mw',
+      REDIS_URL: 'rediss://cache.invalid',
+      TRUSTED_PROXIES: '10.0.0.1',
+      COOKIE_SECURE: 'true',
+      WEBHOOK_SECRET_KEY: 'webhook-signing-key-not-repeated-123456',
+      PASSWORD_PEPPER: 'production-pepper-not-repeated-123456789',
+      COOKIE_SECRET: 'production-cookie-not-repeated-123456789',
+      SANDBOX_WEBHOOK_SECRET: 'sandbox-webhook-not-repeated-123456789',
+      PAYMENT_PROVIDER: 'onekhusa',
+      ONEKHUSA_API_KEY: 'sandbox-api-key',
+      ONEKHUSA_API_SECRET: 'sandbox-api-secret',
+      ONEKHUSA_ORGANISATION_ID: 'sandbox-org',
+      ONEKHUSA_MERCHANT_ACCOUNT_NUMBER: '12345678',
+      ONEKHUSA_AIRTEL_CONNECTOR_ID: '112400',
+      ONEKHUSA_TNM_CONNECTOR_ID: '112500',
+      ONEKHUSA_CAPTURED_BY_EMAIL: 'sandbox@example.invalid',
+      ONEKHUSA_WEBHOOK_SECRET_SUCCESS: 'success-webhook-not-repeated-123456',
+      ONEKHUSA_WEBHOOK_SECRET_FAILED: 'failed-webhook-not-repeated-1234567',
+      ONEKHUSA_WEBHOOK_SECRET_REVERSED: 'reversed-webhook-not-repeated-12345',
+    };
+
+    expect(loadConfig(oneKhusaSandbox)).toMatchObject({
+      DEPLOYMENT_ENVIRONMENT: 'sandbox',
+      PAYMENT_PROVIDER: 'onekhusa',
+      ONEKHUSA_PAYOUTS_ENABLED: false,
+      REAL_PAYOUTS_ENABLED: false,
+    });
+    expect(() => loadConfig({ ...oneKhusaSandbox, DEPLOYMENT_ENVIRONMENT: 'production' })).toThrow(/production collections are disabled/i);
+  });
+
   it('keeps OneKhusa payouts disabled by default and refuses production enablement', () => {
     expect(loadConfig({ ...base, NODE_ENV: 'development' }).ONEKHUSA_PAYOUTS_ENABLED).toBe(false);
     expect(loadConfig({ ...base, NODE_ENV: 'development' }).ONEKHUSA_PAYOUT_RECOVERY_ENABLED).toBe(false);
@@ -29,6 +65,23 @@ describe('configuration safety', () => {
     expect(()=>loadConfig({...payout,ONEKHUSA_PAYOUT_FEE_DEDUCTION_RULE:undefined})).toThrow(/FEE_DEDUCTION_RULE/i);
     expect(()=>loadConfig(payout)).toThrow(/merchant payout fee/i);
     expect(loadConfig({...payout,PAYOUT_MERCHANT_FEE_BPS:'0',PAYOUT_MERCHANT_FEE_FIXED_MINOR:'0'})).toMatchObject({ONEKHUSA_PAYOUTS_ENABLED:true,PAYOUT_MERCHANT_FEE_BPS:0,PAYOUT_MERCHANT_FEE_FIXED_MINOR:0,REAL_PAYOUTS_ENABLED:false});
+    expect(loadConfig({
+      ...payout,
+      NODE_ENV:'production',
+      DEPLOYMENT_ENVIRONMENT:'sandbox',
+      DATABASE_URL:'postgres://database.invalid/giantpay?sslmode=verify-full',
+      REDIS_URL:'rediss://cache.invalid',
+      FRONTEND_ORIGIN:'https://giantpay.mw',
+      STAFF_FRONTEND_ORIGIN:'https://admin.giantpay.mw',
+      TRUSTED_PROXIES:'10.0.0.1',
+      COOKIE_SECURE:'true',
+      WEBHOOK_SECRET_KEY:'webhook-key-not-repeated-123456789',
+      PASSWORD_PEPPER:'production-pepper-not-repeated-123456789',
+      COOKIE_SECRET:'production-cookie-not-repeated-123456789',
+      SANDBOX_WEBHOOK_SECRET:'sandbox-webhook-not-repeated-123456789',
+      PAYOUT_MERCHANT_FEE_BPS:'0',
+      PAYOUT_MERCHANT_FEE_FIXED_MINOR:'0',
+    })).toMatchObject({DEPLOYMENT_ENVIRONMENT:'sandbox',ONEKHUSA_PAYOUTS_ENABLED:true,ONEKHUSA_PAYOUT_BASE_URL:'https://api.onekhusa.com/sandbox/v1',REAL_PAYOUTS_ENABLED:false});
   });
 
   it('fails closed to secure binary evidence and allows explicit sandbox metadata mode only in sandbox', () => {

@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom';
 import { ShieldCheck, Clock, CheckCircle2, AlertTriangle, Activity, ArrowRight } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/Card';
 import { ErrorState } from '@/components/feedback/ErrorState';
+import { useSession } from '@/hooks/useSession';
+import { hasPermission, type Permission } from '@/types/auth';
 import { useComplianceApplications, usePendingRefunds, useSystemHealth } from './useAdminQueries';
 
 function HealthIndicator({ ok, label }: { ok: boolean; label: string }) {
@@ -20,9 +22,13 @@ function HealthIndicator({ ok, label }: { ok: boolean; label: string }) {
 }
 
 export function AdminHome() {
-  const applicationsQuery = useComplianceApplications({ pageSize: 100 });
-  const pendingRefundsQuery = usePendingRefunds({ pageSize: 100 });
-  const healthQuery = useSystemHealth();
+  const session = useSession();
+  const canViewApplications = hasPermission(session, 'compliance:read');
+  const canApproveRefunds = hasPermission(session, 'admin.refunds:approve');
+  const canViewHealth = hasPermission(session, 'platform.health.read');
+  const applicationsQuery = useComplianceApplications({ pageSize: 100 }, { enabled: canViewApplications });
+  const pendingRefundsQuery = usePendingRefunds({ pageSize: 100 }, { enabled: canApproveRefunds });
+  const healthQuery = useSystemHealth({ enabled: canViewHealth });
 
   const pendingCount = applicationsQuery.data?.items.filter(
     (a) => a.status === 'SUBMITTED' || a.status === 'INFO_REQUESTED',
@@ -34,6 +40,15 @@ export function AdminHome() {
 
   const health = healthQuery.data;
   const allHealthy = health ? health.database && health.rateLimiter && health.workers : true;
+  const allQuickLinks: Array<{ label: string; to: string; permission: Permission }> = [
+    { label: 'Merchant Applications', to: '/admin/merchant-applications', permission: 'compliance:read' },
+    { label: 'Refund Approvals', to: '/admin/refunds/pending', permission: 'admin.refunds:approve' },
+    { label: 'All Transactions', to: '/admin/transactions', permission: 'platform.transactions.read' },
+    { label: 'All Settlements', to: '/admin/settlements', permission: 'platform.settlements.read' },
+    { label: 'Audit Logs', to: '/admin/audit-logs', permission: 'platform.audit.read' },
+    { label: 'System Health', to: '/admin/system-health', permission: 'platform.health.read' },
+  ];
+  const quickLinks = allQuickLinks.filter((link) => hasPermission(session, link.permission));
 
   return (
     <div className="space-y-6">
@@ -45,21 +60,21 @@ export function AdminHome() {
         </p>
       </div>
 
-      {applicationsQuery.isError && (
+      {canViewApplications && applicationsQuery.isError && (
         <ErrorState
           title="Merchant applications unavailable"
           message="We could not load the merchant review queue. Try again to refresh these counts."
           onRetry={() => void applicationsQuery.refetch()}
         />
       )}
-      {pendingRefundsQuery.isError && (
+      {canApproveRefunds && pendingRefundsQuery.isError && (
         <ErrorState
           title="Refund approvals unavailable"
           message="We could not load pending refund approvals. Try again to refresh this count."
           onRetry={() => void pendingRefundsQuery.refetch()}
         />
       )}
-      {healthQuery.isError && (
+      {canViewHealth && healthQuery.isError && (
         <ErrorState
           title="System health unavailable"
           message="We could not check platform health. Try again to refresh the status."
@@ -68,7 +83,7 @@ export function AdminHome() {
       )}
 
       {/* System health banner */}
-      {health && (
+      {canViewHealth && health && (
         <div
           className={`flex items-start gap-3 rounded-[var(--radius-lg)] border px-4 py-3 text-sm ${
             allHealthy
@@ -92,8 +107,10 @@ export function AdminHome() {
       )}
 
       {/* KPI cards */}
+      {(canViewApplications || canApproveRefunds) && (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {/* Pending applications */}
+        {canViewApplications && (
         <Link to="/admin/merchant-applications" className="group block">
           <Card className="h-full p-5 transition-shadow group-hover:shadow-md">
             <div className="flex items-start justify-between">
@@ -113,8 +130,10 @@ export function AdminHome() {
             </div>
           </Card>
         </Link>
+        )}
 
         {/* Under review */}
+        {canViewApplications && (
         <Link to="/admin/merchant-applications" className="group block">
           <Card className="h-full p-5 transition-shadow group-hover:shadow-md">
             <div className="flex items-start justify-between">
@@ -134,8 +153,10 @@ export function AdminHome() {
             </div>
           </Card>
         </Link>
+        )}
 
         {/* Pending refund approvals */}
+        {canApproveRefunds && (
         <Link to="/admin/refunds/pending" className="group block">
           <Card className="h-full p-5 transition-shadow group-hover:shadow-md">
             <div className="flex items-start justify-between">
@@ -165,10 +186,12 @@ export function AdminHome() {
             </div>
           </Card>
         </Link>
+        )}
       </div>
+      )}
 
       {/* System health detail */}
-      {health && (
+      {canViewHealth && health && (
         <Card>
           <CardContent className="p-5">
             <div className="mb-4 flex items-center justify-between">
@@ -201,14 +224,7 @@ export function AdminHome() {
             Quick Links
           </h2>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {[
-              { label: 'Merchant Applications', to: '/admin/merchant-applications' },
-              { label: 'Refund Approvals', to: '/admin/refunds/pending' },
-              { label: 'All Transactions', to: '/admin/transactions' },
-              { label: 'All Settlements', to: '/admin/settlements' },
-              { label: 'Audit Logs', to: '/admin/audit-logs' },
-              { label: 'System Health', to: '/admin/system-health' },
-            ].map((link) => (
+            {quickLinks.map((link) => (
               <Link
                 key={link.to}
                 to={link.to}

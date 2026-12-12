@@ -1,0 +1,38 @@
+# Opt in to OneKhusa sandbox disbursements by adding this file after
+# compose.sandbox.yml. This activates the API routes only; recovery remains off.
+services:
+  api:
+    environment:
+      ONEKHUSA_PAYOUTS_ENABLED: "true"
+      ONEKHUSA_PAYOUT_RECOVERY_ENABLED: "false"
+      ONEKHUSA_PAYOUT_BASE_URL: https://api.onekhusa.com/sandbox/v1
+      ONEKHUSA_API_KEY_FILE: /run/secrets/onekhusa_api_key
+      ONEKHUSA_API_SECRET_FILE: /run/secrets/onekhusa_api_secret
+      ONEKHUSA_PAYOUT_WEBHOOK_SECRET_SUCCESS_FILE: /run/secrets/onekhusa_payout_webhook_secret_success
+      ONEKHUSA_PAYOUT_WEBHOOK_SECRET_FAILED_FILE: /run/secrets/onekhusa_payout_webhook_secret_failed
+      ONEKHUSA_PAYOUT_WEBHOOK_SECRET_REVERSED_FILE: /run/secrets/onekhusa_payout_webhook_secret_reversed
+      PAYOUT_BENEFICIARY_ENCRYPTION_KEY_FILE: /run/secrets/payout_beneficiary_encryption_key
+      ONEKHUSA_ORGANISATION_ID: ${ONEKHUSA_ORGANISATION_ID:?set OneKhusa sandbox organisation ID}
+      ONEKHUSA_MERCHANT_ACCOUNT_NUMBER: ${ONEKHUSA_MERCHANT_ACCOUNT_NUMBER:?set OneKhusa sandbox merchant account number}
+      ONEKHUSA_PAYOUT_AUTH_LEVEL: ${ONEKHUSA_PAYOUT_AUTH_LEVEL:?set confirmed sandbox authorization level}
+      ONEKHUSA_PAYOUT_FEE_DEDUCTION_RULE: ${ONEKHUSA_PAYOUT_FEE_DEDUCTION_RULE:?set confirmed sandbox fee rule}
+      ONEKHUSA_PAYOUT_CONNECTORS_JSON: ${ONEKHUSA_PAYOUT_CONNECTORS_JSON:?set confirmed sandbox payout connector allowlist}
+      ONEKHUSA_PAYOUT_MAX_AMOUNT_MINOR: ${ONEKHUSA_PAYOUT_MAX_AMOUNT_MINOR:?set sandbox per-payout limit in tambala}
+      ONEKHUSA_PAYOUT_DAILY_LIMIT_MINOR: ${ONEKHUSA_PAYOUT_DAILY_LIMIT_MINOR:?set sandbox daily limit in tambala}
+      PAYOUT_MERCHANT_FEE_BPS: ${PAYOUT_MERCHANT_FEE_BPS:?set approved merchant fee basis points}
+      PAYOUT_MERCHANT_FEE_FIXED_MINOR: ${PAYOUT_MERCHANT_FEE_FIXED_MINOR:?set approved fixed merchant fee in tambala}
+    secrets:
+      - onekhusa_api_key
+      - onekhusa_api_secret
+      - onekhusa_payout_webhook_secret_success
+      - onekhusa_payout_webhook_secret_failed
+      - onekhusa_payout_webhook_secret_reversed
+      - payout_beneficiary_encryption_key
+
+secrets:
+  onekhusa_api_key: {file: "${SECRETS_DIR:?set SECRETS_DIR}/onekhusa_api_key"}
+  onekhusa_api_secret: {file: "${SECRETS_DIR:?set SECRETS_DIR}/onekhusa_api_secret"}
+  onekhusa_payout_webhook_secret_success: {file: "${SECRETS_DIR:?set SECRETS_DIR}/onekhusa_payout_webhook_secret_success"}
+  onekhusa_payout_webhook_secret_failed: {file: "${SECRETS_DIR:?set SECRETS_DIR}/onekhusa_payout_webhook_secret_failed"}
+  onekhusa_payout_webhook_secret_reversed: {file: "${SECRETS_DIR:?set SECRETS_DIR}/onekhusa_payout_webhook_secret_reversed"}
+  payout_beneficiary_encryption_key: {file: "${SECRETS_DIR:?set SECRETS_DIR}/payout_beneficiary_encryption_key"}
