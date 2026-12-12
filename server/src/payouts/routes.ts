@@ -100,7 +100,7 @@ export function payoutStatusFromProvider(status: OneKhusaPayoutStatus, authLevel
     case 'R': return 'REVERSED';
     case 'X': case 'C': return 'REJECTED';
     case 'D': return 'PROCESSING';
-    case 'P': return authLevel === 6 ? reviewed ? 'PROVIDER_PENDING_APPROVAL' : 'PROVIDER_PENDING_REVIEW' : authLevel === 4 ? 'PROVIDER_PENDING_APPROVAL' : 'PROCESSING';
+    case 'P': return authLevel === 3 ? reviewed ? 'PROVIDER_PENDING_APPROVAL' : 'PROVIDER_PENDING_REVIEW' : authLevel === 2 ? 'PROVIDER_PENDING_APPROVAL' : 'PROCESSING';
     case 'T': return 'PROCESSING';
     default: return 'UNCERTAIN';
   }
@@ -372,17 +372,17 @@ export async function registerPayoutRoutes(app: FastifyInstance, config: Config,
       });
       let finalStatus:PayoutStatus = 'PROCESSING';
       let actionError:unknown=null;
-      if(config.ONEKHUSA_PAYOUT_AUTH_LEVEL===4) {
+      if(config.ONEKHUSA_PAYOUT_AUTH_LEVEL===2) {
         try { const result=await provider!.approvePayout(acknowledgement.transactionReferenceNumber,r.actor!.email,providerKey(row.source_reference_number,'approve')); if(result.merchantAccountNumber!==config.ONEKHUSA_MERCHANT_ACCOUNT_NUMBER||result.responseCode!=='S100')throw new OneKhusaPayoutError('OneKhusa did not confirm the payout approval.'); finalStatus='PROCESSING'; }
         catch(error){actionError=error;finalStatus='UNCERTAIN';}
-      } else if(config.ONEKHUSA_PAYOUT_AUTH_LEVEL===6) {
+      } else if(config.ONEKHUSA_PAYOUT_AUTH_LEVEL===3) {
         try { const result=await provider!.reviewPayout(acknowledgement.transactionReferenceNumber,r.actor!.email,providerKey(row.source_reference_number,'review')); if(result.merchantAccountNumber!==config.ONEKHUSA_MERCHANT_ACCOUNT_NUMBER||result.responseCode!=='R100')throw new OneKhusaPayoutError('OneKhusa did not confirm the payout review.'); finalStatus='PROVIDER_PENDING_APPROVAL'; }
         catch(error){actionError=error;finalStatus='UNCERTAIN';}
       }
       const updated=await transaction(db,async c=>{
         const current=(await c.query('SELECT * FROM payouts WHERE id=$1 FOR UPDATE',[row.id])).rows[0];
         if(['SUCCEEDED','FAILED','REJECTED','REVERSED'].includes(current.status))return current;
-        const result=await transition(c,current,r.actor!.id,finalStatus,finalStatus==='PROCESSING'?'PAYOUT_PROCESSING':finalStatus==='PROVIDER_PENDING_APPROVAL'?'PAYOUT_PROVIDER_APPROVAL_REQUIRED':'PAYOUT_PROVIDER_REVIEW_REQUIRED',{}, {providerTransactionReference:acknowledgement.transactionReferenceNumber,providerResponseCode:acknowledgement.responseCode,reviewedBy:config.ONEKHUSA_PAYOUT_AUTH_LEVEL===6 && !actionError ? r.actor!.id : null,failureCode:actionError?'PROVIDER_AUTHORIZATION_OUTCOME_UNKNOWN':null});
+        const result=await transition(c,current,r.actor!.id,finalStatus,finalStatus==='PROCESSING'?'PAYOUT_PROCESSING':finalStatus==='PROVIDER_PENDING_APPROVAL'?'PAYOUT_PROVIDER_APPROVAL_REQUIRED':'PAYOUT_PROVIDER_REVIEW_REQUIRED',{}, {providerTransactionReference:acknowledgement.transactionReferenceNumber,providerResponseCode:acknowledgement.responseCode,reviewedBy:config.ONEKHUSA_PAYOUT_AUTH_LEVEL===3 && !actionError ? r.actor!.id : null,failureCode:actionError?'PROVIDER_AUTHORIZATION_OUTCOME_UNKNOWN':null});
         await c.query('INSERT INTO idempotency_keys(merchant_id,operation,key,response_status,response_body) VALUES($1,$2,$3,202,$4) ON CONFLICT DO NOTHING',[r.actor!.merchantId,`payout-approve:${payoutId}`,key,view(result)]);
         return result;
       });
@@ -399,19 +399,19 @@ export async function registerPayoutRoutes(app: FastifyInstance, config: Config,
       if(!row)return p.code(404).send(apiError(r,'PAYOUT_NOT_FOUND','Payout not found.'));
       const prior=await db.query("SELECT response_body FROM idempotency_keys WHERE merchant_id=$1 AND operation=$2 AND key=$3",[r.actor!.merchantId,`payout-provider-approve:${payoutId}`,key]);
       if(prior.rowCount)return prior.rows[0].response_body;
-      const retryingLevel4Approval=config.ONEKHUSA_PAYOUT_AUTH_LEVEL===4&&row.approved_by===r.actor!.id&&['PROVIDER_PENDING_APPROVAL','UNCERTAIN'].includes(row.status);
-      const retryingLevel6Review=config.ONEKHUSA_PAYOUT_AUTH_LEVEL===6&&!row.reviewed_by&&row.approved_by===r.actor!.id&&['UNCERTAIN','PROVIDER_PENDING_REVIEW'].includes(row.status);
-      if(![4,6].includes(config.ONEKHUSA_PAYOUT_AUTH_LEVEL!) || !['PROVIDER_PENDING_APPROVAL','PROVIDER_PENDING_REVIEW','UNCERTAIN'].includes(row.status) || !row.provider_transaction_reference)
+      const retryingLevel2Approval=config.ONEKHUSA_PAYOUT_AUTH_LEVEL===2&&row.approved_by===r.actor!.id&&['UNCERTAIN','PROVIDER_PENDING_APPROVAL'].includes(row.status);
+      const retryingLevel3Review=config.ONEKHUSA_PAYOUT_AUTH_LEVEL===3&&!row.reviewed_by&&row.approved_by===r.actor!.id&&['UNCERTAIN','PROVIDER_PENDING_REVIEW'].includes(row.status);
+      if(![2,3].includes(config.ONEKHUSA_PAYOUT_AUTH_LEVEL!) || !['PROVIDER_PENDING_APPROVAL','PROVIDER_PENDING_REVIEW','UNCERTAIN'].includes(row.status) || !row.provider_transaction_reference)
         throw new PayoutError('PAYOUT_STATE_CONFLICT','This payout is not awaiting a safely verifiable OneKhusa provider approval.',409);
-      if(row.requested_by===r.actor!.id || (row.approved_by===r.actor!.id&&!retryingLevel4Approval&&!retryingLevel6Review) || (row.reviewed_by&&row.reviewed_by===r.actor!.id))
+      if(row.requested_by===r.actor!.id || (row.approved_by===r.actor!.id&&!retryingLevel2Approval&&!retryingLevel3Review) || (row.reviewed_by&&row.reviewed_by===r.actor!.id))
         throw new PayoutError('PAYOUT_MAKER_CHECKER_REQUIRED','A different merchant user must perform this provider approval.',403);
-      if(config.ONEKHUSA_PAYOUT_AUTH_LEVEL===6&&!row.reviewed_by&&!retryingLevel6Review)
+      if(config.ONEKHUSA_PAYOUT_AUTH_LEVEL===3&&!row.reviewed_by&&!retryingLevel3Review)
         throw new PayoutError('PAYOUT_REVIEW_REQUIRED','The distinct OneKhusa reviewer step must be confirmed before final approval.',409);
       let observed:OneKhusaPayoutStatus;
       try { observed=await provider!.getPayout(row.provider_transaction_reference); }
       catch(error){return fail(p,r,error);}
       if(!payoutStatusMatchesIntent(observed,row,config))throw new PayoutError('PAYOUT_PROVIDER_DATA_CONFLICT','Provider status did not match the payout details; funds remain reserved.',409);
-      if(retryingLevel6Review) {
+      if(retryingLevel3Review) {
         if(observed.transactionStatusCode!=='P')throw new PayoutError('PAYOUT_PROVIDER_REVIEW_NOT_READY','OneKhusa status does not indicate a payout awaiting review.',409);
         const reviewed=await provider!.reviewPayout(row.provider_transaction_reference,r.actor!.email,providerKey(row.source_reference_number,'review'));
         if(reviewed.merchantAccountNumber!==config.ONEKHUSA_MERCHANT_ACCOUNT_NUMBER||reviewed.responseCode!=='R100')throw new OneKhusaPayoutError('OneKhusa did not confirm the payout review.');
@@ -546,7 +546,7 @@ async function applyPayoutWebhook(db:Db,payload:OneKhusaPayoutWebhook,eventId:st
     if(desired==='REVERSED')await reversePayoutSettlement(c,current,'OneKhusa payout reversal webhook.',null);
     await c.query(`INSERT INTO payout_webhook_receipts(id,provider,provider_event_id,event_type,payload_hash,signature_verified,processing_status,source_reference_number,provider_transaction_reference,processed_at)
       VALUES($1,'onekhusa',$2,$3,$4,true,'PROCESSED',$5,$6,now())`,[newId('pwr'),eventId,payload.event,payloadHash,payload.sourceReferenceNumber,payload.transactionReferenceNumber]);
-    const updated=await transition(c,row,null,desired,`PAYOUT_${desired}_WEBHOOK`,{event:payload.event},{providerTransactionReference:payload.transactionReferenceNumber,providerStatusCode:payload.transactionStatusCode,providerResponseCode:payload.responseCode,providerFeeMinor:fee!.toString(),failureCode:null});
+    await transition(c,row,null,desired,`PAYOUT_${desired}_WEBHOOK`,{event:payload.event},{providerTransactionReference:payload.transactionReferenceNumber,providerStatusCode:payload.transactionStatusCode,providerResponseCode:payload.responseCode,providerFeeMinor:fee!.toString(),failureCode:null});
     return 'PROCESSED';
   });
 }

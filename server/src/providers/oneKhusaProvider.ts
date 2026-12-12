@@ -280,6 +280,14 @@ function oneKhusaInquiryResponseCodeToGiantPay(statusCode: string, responseCode:
   return 'PROCESSING';
 }
 
+function mwkMajorToMinor(value: number): number | null {
+  if (!Number.isFinite(value) || value < 0) return null;
+  const scaled = value * 100;
+  const minor = Math.round(scaled);
+  if (!Number.isSafeInteger(minor) || Math.abs(scaled - minor) > 1e-7) return null;
+  return minor;
+}
+
 export class OneKhusaClientError extends Error {
   constructor(
     message: string,
@@ -592,10 +600,10 @@ export class OneKhusaPaymentProvider implements PaymentProvider {
       accessToken,
       signal,
     );
-    const amountMinor = Math.round(response.source.amountSent * 100);
+    const amountMinor = mwkMajorToMinor(response.source.amountSent);
     if (response.source.sourceReferenceNumber !== sourceReferenceNumber ||
       response.source.currencyCode !== expected.currency ||
-      !Number.isSafeInteger(amountMinor) || amountMinor !== expected.amountMinor ||
+      amountMinor === null || amountMinor !== expected.amountMinor ||
       expected.currency !== 'MWK') {
       throw new Error('OneKhusa recovery inquiry did not match the durable payment intent.');
     }
@@ -654,8 +662,8 @@ export class OneKhusaPaymentProvider implements PaymentProvider {
 
     const occurredAt = new Date(data.transactionDate).toISOString();
     const transactionReferenceNumber = 'transactionReferenceNumber' in data ? data.transactionReferenceNumber : undefined;
-    const amountMinor = Math.round(data.transactionAmount * 100);
-    if (!Number.isSafeInteger(amountMinor) || Math.abs(data.transactionAmount * 100 - amountMinor) > 1e-7) {
+    const amountMinor = mwkMajorToMinor(data.transactionAmount);
+    if (amountMinor === null) {
       throw new WebhookVerificationError('INVALID_PAYLOAD', 422, 'OneKhusa transactionAmount must be a valid MWK amount with at most two decimal places.');
     }
     const merchantReference = decodeSourceReferenceNumber(data.merchantReferenceNumber);

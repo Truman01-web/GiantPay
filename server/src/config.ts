@@ -74,7 +74,9 @@ const schema = z.object({
   ONEKHUSA_PAYOUTS_ENABLED: z.enum(['true','false']).default('false').transform(value=>value==='true'),
   ONEKHUSA_PAYOUT_RECOVERY_ENABLED: z.enum(['true','false']).default('false').transform(value=>value==='true'),
   ONEKHUSA_PAYOUT_BASE_URL: z.string().url().default('https://api.onekhusa.com/sandbox/v1'),
-  ONEKHUSA_PAYOUT_AUTH_LEVEL: z.coerce.number().int().refine(value => [2,4,6].includes(value)).optional(),
+  // OneKhusa's API uses levelNumber 1 (initiator), 2 (initiator + approver),
+  // or 3 (initiator + reviewer + approver). These are not the eye-count labels.
+  ONEKHUSA_PAYOUT_AUTH_LEVEL: z.coerce.number().int().refine(value => [1,2,3].includes(value)).optional(),
   ONEKHUSA_PAYOUT_FEE_DEDUCTION_RULE: z.enum(['CC','CM']).optional(),
   ONEKHUSA_PAYOUT_CONNECTORS_JSON: z.string().default('[]'),
   ONEKHUSA_PAYOUT_MAX_AMOUNT_MINOR: z.coerce.number().int().positive().optional(),

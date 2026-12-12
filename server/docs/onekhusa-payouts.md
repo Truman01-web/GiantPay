@@ -13,7 +13,7 @@ The adapter implements the documented OneKhusa routes:
 - `PUT /disbursements/single/review`
 - `PUT /disbursements/single/approve`
 
-OneKhusa describes payout authorization as 2-eye (initiator), 4-eye (initiator and approver), or 6-eye (initiator, reviewer, approver). GiantPay always requires its own independent merchant approval before it submits a payout. For OneKhusa 4-eye, that approver performs the provider approval too. For 6-eye, the first approver reviews and a third merchant user performs OneKhusa's final approval. A verified provider callback or status response, rather than API acceptance, establishes a final payout result.
+OneKhusa calls the workflows 2-eye (initiator), 4-eye (initiator and approver), or 6-eye (initiator, reviewer, approver), but its API `levelNumber` values are **1**, **2**, and **3** respectively. GiantPay configures the numeric API value, not the eye-count label. GiantPay always requires its own independent merchant approval before it submits a payout. For OneKhusa level 2, that approver performs the provider approval too. For level 3, the first approver reviews and a separate merchant user performs OneKhusa's final approval. A verified provider callback or status response, rather than API acceptance, establishes a final payout result.
 
 ## Configuration
 
@@ -26,7 +26,7 @@ Copy values from the merchant's approved OneKhusa sandbox account into environme
 | `ONEKHUSA_PAYOUT_BASE_URL` | Must be `https://api.onekhusa.com/sandbox/v1` |
 | `ONEKHUSA_API_KEY`, `ONEKHUSA_API_SECRET` | OneKhusa sandbox credentials |
 | `ONEKHUSA_ORGANISATION_ID`, `ONEKHUSA_MERCHANT_ACCOUNT_NUMBER` | Approved organisation and merchant account |
-| `ONEKHUSA_PAYOUT_AUTH_LEVEL` | Account workflow: `2`, `4`, or `6` |
+| `ONEKHUSA_PAYOUT_AUTH_LEVEL` | OneKhusa API `levelNumber`: `1` (initiator only), `2` (initiator and approver), or `3` (initiator, reviewer, approver) |
 | `ONEKHUSA_PAYOUT_FEE_DEDUCTION_RULE` | Confirmed OneKhusa account-level disbursement fee rule: `CC` or `CM` |
 | `ONEKHUSA_PAYOUT_CONNECTORS_JSON` | Explicitly approved connector allowlist, for example `[ {"id":123,"label":"Sandbox wallet","type":"MOBILE_MONEY"} ]` |
 | `ONEKHUSA_PAYOUT_MAX_AMOUNT_MINOR`, `ONEKHUSA_PAYOUT_DAILY_LIMIT_MINOR` | Local risk limits in integer tambala |
@@ -54,7 +54,7 @@ details with this overlay.
 - `GET /v1/payouts/{id}`
 - `POST /v1/payouts/{id}/approve` with `Idempotency-Key`
 - `POST /v1/payouts/{id}/reject` with a reason and `Idempotency-Key`
-- `POST /v1/payouts/{id}/provider-approve` for the last, separate 6-eye user only
+- `POST /v1/payouts/{id}/provider-approve` for the separate final approver in level 2 or level 3 workflows
 - `POST /v1/payouts/{id}/refresh` with `Idempotency-Key`; this queries status and never resubmits
 - `POST /v1/webhooks/providers/onekhusa/payouts`
 - `GET /v1/platform/payouts` and `GET /v1/platform/payouts/{id}` for authorized finance staff
@@ -71,6 +71,6 @@ Only a correctly HMAC-SHA512-verified OneKhusa payout event can settle or revers
 
 ## Verification and activation
 
-The adapter unit tests use mocked HTTP responses and synthetic webhook signatures. They do not prove sandbox account activation, connector validity, fee behavior, webhook delivery, or real disbursement. A real sandbox acceptance requires OneKhusa credentials, a funded active sandbox merchant account, an active settlement account, confirmed connectors and limits, configured 2/4/6-eye users, registered payout webhooks and secrets, and the merchant-account fee deduction rule. It must record provider-generated references and actual signed callbacks for success, failure, reversal and recovery. At review time no payout credentials were present and no provider transaction was attempted. Production payout access, production endpoint details, KYC/approval, and transfer terms remain unverified and unavailable in this build.
+The adapter unit tests use mocked HTTP responses and synthetic webhook signatures. They do not prove sandbox account activation, connector validity, fee behavior, webhook delivery, or real disbursement. A real sandbox acceptance requires OneKhusa credentials, a funded active sandbox merchant account, an active settlement account, confirmed connectors and limits, configured 2/4/6-eye users (API levelNumber 1/2/3), registered payout webhooks and secrets, and the merchant-account fee deduction rule. It must record provider-generated references and actual signed callbacks for success, failure, reversal and recovery. At review time no payout credentials were present and no provider transaction was attempted. Production payout access, production endpoint details, KYC/approval, and transfer terms remain unverified and unavailable in this build.
 
 Bulk payouts are not implemented. OneKhusa documents a separate staged bulk workflow with distinct review, approval and transfer operations; it must be separately audited and tested before implementation.

@@ -1,4 +1,5 @@
 import { initiateCheckout } from './payments/initiateCheckout.js';
+import { calculatePercentageFeeMinor } from './payments/checkoutFees.js';
 import { paymentLinkEffectiveStatus, paymentLinkPublicStatus } from './payments/paymentLinkStatus.js';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
@@ -1500,7 +1501,7 @@ export async function buildApp(
       const response = await initiateCheckout(db, provider, {
         merchantId: paymentLink.merchant_id, sourceId: paymentLink.id, kind: 'checkout', key,
         amountMinor: Number(paymentLink.amount_minor), currency: paymentLink.currency,
-        feeMinor: Math.round(Number(paymentLink.amount_minor) * 0.018),
+        feeMinor: calculatePercentageFeeMinor(Number(paymentLink.amount_minor), 180),
         description: paymentLink.description, merchantReference: paymentLink.customer_reference,
         channel: body.channel, customer: body.customer,
       });

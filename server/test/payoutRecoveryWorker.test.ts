@@ -11,7 +11,7 @@ describe('OneKhusa payout recovery worker',()=>{
     const poolQuery=vi.fn(async(_sql:string)=>({rows:[],rowCount:1}));
     const db={connect:async()=>client,query:poolQuery} as unknown as Db;
     const provider={getPayout:vi.fn(),findPayouts:vi.fn(async()=>[])};
-    const config={ONEKHUSA_PAYOUT_AUTH_LEVEL:4,ONEKHUSA_MERCHANT_ACCOUNT_NUMBER:12345678,PAYOUT_BENEFICIARY_ENCRYPTION_KEY:'e'.repeat(32)} as unknown as Config;
+    const config={ONEKHUSA_PAYOUT_AUTH_LEVEL:2,ONEKHUSA_MERCHANT_ACCOUNT_NUMBER:12345678,PAYOUT_BENEFICIARY_ENCRYPTION_KEY:'e'.repeat(32)} as unknown as Config;
     const worker=new OneKhusaPayoutRecoveryWorker(db,config,provider);
     await worker.tick();
     expect(provider.findPayouts).toHaveBeenCalledWith(row.source_reference_number,'2026-12-09');

@@ -122,6 +122,8 @@ describe('OneKhusa payment provider', () => {
     expect(await provider.recoverPayment(expected)).toMatchObject({ status: 'PROCESSING' });
     client.inquireTransactionStatus = vi.fn().mockResolvedValue(transactionStatus({ source: { ...transactionStatus().source, amountSent: 501 } }));
     await expect(provider.recoverPayment(expected)).rejects.toThrow(/did not match/);
+    client.inquireTransactionStatus = vi.fn().mockResolvedValue(transactionStatus({ source: { ...transactionStatus().source, amountSent: 500.001 } }));
+    await expect(provider.recoverPayment(expected)).rejects.toThrow(/did not match/);
     client.inquireTransactionStatus = vi.fn().mockResolvedValue(transactionStatus({ source: { ...transactionStatus().source, currencyCode: 'USD' } }));
     await expect(provider.recoverPayment(expected)).rejects.toThrow(/did not match/);
   });
